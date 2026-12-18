@@ -1,0 +1,115 @@
+name: Market agent
+
+on:
+  schedule:
+    # Every 15 minutes, 24/7, offset from :00 (GitHub delays/drops more jobs at the top of the hour).
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Ignore the slot lock and materiality gate (still respects usage-limit cooldown)"
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths: ["web/**", "agent/**", "config/**", ".github/workflows/agent.yml"]
+
+permissions:
+  contents: write      # push the data branch
+  pages: write
+  id-token: write
+
+# Never run two agents at once; a new trigger waits for the running one instead of cancelling it.
+concurrency:
+  group: market-agent
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install agent
+        run: pip install -q .
+
+      - name: Install Claude Code CLI
+        # Haiku 5.5, --effort and --permission-prompts need a recent CLI.
+        run: npm install -g --silent "@anthropic-ai/claude-code@^2.1.300" && claude --version
+
+      - name: Restore agent state from the data branch
+        run: |
+          mkdir -p data
+          if git ls-remote --exit-code --heads origin data >/dev/null 2>&1; then
+            git fetch -q --depth=1 origin data
+            git archive FETCH_HEAD | tar -x -C data
+          fi
+          ls -la data
+
+      - name: Run agent
+        id: agent
+        env:
+          # Subscription OAuth token from `claude setup-token`. Never an API key.
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Model calls are off automatically when no token is configured.
+          LLM_ENABLED: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' && (vars.LLM_ENABLED || 'true') || 'false' }}
+          CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL || 'haiku' }}
+          CLAUDE_EFFORT: ${{ vars.CLAUDE_EFFORT || 'low' }}
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+          EIA_API_KEY: ${{ secrets.EIA_API_KEY }}
+          COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
+          DATA_DIR: data
+        run: |
+          FORCE=""
+          if [ "${{ inputs.force }}" = "true" ]; then FORCE="--force"; fi
+          # ANTHROPIC_API_KEY would override the OAuth token and bill per token: make sure it is absent.
+          env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN python -m agent run $FORCE
+
+      - name: Save agent state to the data branch (single squashed commit)
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd data
+          [ -f health.json ] || { echo "no state to save"; exit 0; }
+          git init -q -b data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "data: $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data
+
+      - name: Assemble site
+        if: always()
+        run: |
+          mkdir -p _site/data
+          cp -r web/* _site/
+          touch _site/.nojekyll
+          for f in latest snapshot health history accuracy; do
+            [ -f "data/$f.json" ] && cp "data/$f.json" _site/data/ || true
+          done
+          ls -la _site _site/data
+
+      - uses: actions/upload-pages-artifact@v3
+        if: always()
+        with:
+          path: _site
+          retention-days: 1
+
+  deploy:
+    needs: run
+    if: always() && needs.run.result != 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
