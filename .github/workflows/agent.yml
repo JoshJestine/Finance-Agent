@@ -2,7 +2,8 @@ name: Market agent
 
 on:
   schedule:
-    # Every 15 minutes, 24/7, offset from :00 (GitHub delays/drops more jobs at the top of the hour).
+    # Backup only: heartbeat.yml dispatches this workflow every 15 minutes because GitHub's cron is
+    # best-effort. Offset from :00 (GitHub delays/drops more jobs at the top of the hour).
     - cron: "7,22,37,52 * * * *"
   workflow_dispatch:
     inputs:

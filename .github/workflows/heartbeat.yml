@@ -1,0 +1,82 @@
+name: Scheduler heartbeat
+
+# GitHub's cron is best-effort: on new repositories and at 15-minute intervals it is often
+# delayed by an hour or more, or skipped entirely. This workflow keeps one lightweight runner
+# that dispatches the agent on every 15-minute slot (minutes 7, 22, 37, 52), then hands off to a
+# fresh copy of itself before the 6-hour job limit. (workflow_dispatch is the one event that a
+# GITHUB_TOKEN may use to start another run.) The agent's own cron stays as a backup, and the
+# slot lock makes duplicate triggers harmless.
+#
+# Stop it:   gh workflow disable heartbeat.yml   (the agent's own cron keeps running)
+# Start it:  gh workflow enable heartbeat.yml && gh workflow run heartbeat.yml
+
+on:
+  workflow_dispatch:
+    inputs:
+      handoff:
+        description: "Internal: started by the previous heartbeat (skip the already-running check)"
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths: [".github/workflows/heartbeat.yml"]
+  schedule:
+    - cron: "41 */2 * * *"   # restarts the loop if it ever stops
+
+permissions:
+  actions: write   # dispatch workflows
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      start: ${{ steps.c.outputs.start }}
+    steps:
+      - id: c
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HANDOFF: ${{ inputs.handoff }}
+        run: |
+          if [ "$HANDOFF" = "true" ]; then echo "start=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          n=$(gh run list -R "$GITHUB_REPOSITORY" --workflow heartbeat.yml --status in_progress \
+                --json databaseId --jq "[.[] | select(.databaseId != ${GITHUB_RUN_ID})] | length")
+          if [ "${n:-0}" -gt 0 ]; then
+            echo "A heartbeat is already running; nothing to do."
+            echo "start=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "start=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  loop:
+    needs: check
+    if: needs.check.outputs.start == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    concurrency:
+      group: heartbeat-loop
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Dispatch the agent every 15 minutes
+        run: |
+          end=$(( $(date +%s) + 340 * 60 ))
+          while :; do
+            now=$(date +%s)
+            m=$(( now / 60 ))
+            at=$(( ( (m - 7) / 15 + 1 ) * 15 * 60 + 7 * 60 ))   # next minute 7, 22, 37 or 52
+            [ "$at" -lt "$end" ] || break
+            sleep $(( at - now ))
+            ok=""
+            for i in 1 2 3; do
+              if gh workflow run agent.yml -R "$GITHUB_REPOSITORY" --ref main; then ok=1; break; fi
+              sleep 20
+            done
+            echo "$(date -u +%H:%MZ) dispatched agent: ${ok:+ok}${ok:-FAILED}"
+          done
+
+      - name: Hand off to a fresh heartbeat
+        if: success() || failure()   # not when cancelled, so a manual cancel really stops it
+        run: gh workflow run heartbeat.yml -R "$GITHUB_REPOSITORY" --ref main -f handoff=true

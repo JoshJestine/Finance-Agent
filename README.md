@@ -12,7 +12,7 @@ links to the data point behind it.
 ## How it works
 
 ```
-GitHub Actions cron (:07/:22/:37/:52, every hour)            ← concurrency group: never overlaps
+heartbeat.yml dispatches at :07/:22/:37/:52 (agent.yml cron as backup)  ← concurrency group: never overlaps
   └─ python -m agent run
        1. Market clock: NYSE session (open / pre / post / closed / holiday), via exchange_calendars
        2. Ingest in parallel: Yahoo (yfinance), Treasury, FRED, EIA, CoinGecko, RSS, calendar
@@ -33,14 +33,14 @@ The website is static HTML, CSS and JS that reads `data/*.json`. **Visitors neve
 | `config/settings.yaml` | Instruments, feeds, thresholds, retention, per-source `public_display` flags |
 | `config/calendar.yaml` | Economic calendar from official schedules (refresh quarterly) |
 | `web/` | Dashboard (no build step) |
-| `.github/workflows/` | `agent.yml` (schedule, run, deploy), `ci.yml` (tests), `keepalive.yml` |
+| `.github/workflows/` | `agent.yml` (run, deploy, backup cron), `heartbeat.yml` (reliable 15-minute trigger), `ci.yml` (tests), `keepalive.yml` |
 | `docs/DATA_SOURCES.md` | Every source's limits, licensing and display terms |
 
 ## Cost: $0
 
 | Piece | Why it's free | Limits to know |
 |---|---|---|
-| GitHub Actions | Standard runners are free and unlimited for **public** repos | Cron can be **delayed or dropped** under load. Schedules are **disabled after 60 days** without repo activity in public repos (`keepalive.yml` re-enables them twice a month). The minimum interval is 5 minutes. |
+| GitHub Actions | Standard runners are free and unlimited for **public** repos | Cron can be **delayed or dropped** under load, and on a new repo it may not fire for hours. That is why `heartbeat.yml` exists: one runner sleeps until each 15-minute slot and dispatches `agent.yml`, handing off to a fresh copy of itself every ~5.7 h (jobs are capped at 6 h). It occupies one runner around the clock, which is free on public repos. Stop it with `gh workflow disable heartbeat.yml`; the agent's own cron remains as a fallback. Schedules are **disabled after 60 days** without repo activity in public repos (`keepalive.yml` re-enables them twice a month). The minimum interval is 5 minutes. |
 | GitHub Pages | Free HTTPS hosting for public repos | Soft limits of 1 GB per site and 100 GB of bandwidth a month. Not for commercial hosting. |
 | Claude | Runs through your existing Claude seat via `claude -p`; there is **no API key and no per-token billing** | Shares your plan's usage allowance. Each call is about 6k input and 2.5k output tokens, and roughly 10 to 25 calls a day are made. |
 | Data | Free tiers and public-domain government data | See `docs/DATA_SOURCES.md`, including the **Yahoo ToS risk**. |
@@ -141,7 +141,7 @@ To deploy (the repo must be **public** for free Actions minutes and Pages):
 2. Enable Pages with "GitHub Actions" as the source: Settings → Pages → Build and deployment, or
    `gh api -X POST repos/OWNER/REPO/pages -f build_type=workflow`.
 3. Add the secrets above, at least `CLAUDE_CODE_OAUTH_TOKEN`.
-4. Run `gh workflow run agent.yml -f force=true` to start immediately. After that the schedule takes over.
+4. Run `gh workflow run agent.yml -f force=true` to start immediately. Pushing `heartbeat.yml` starts the 15-minute heartbeat; its 2-hourly cron restarts it if it ever stops.
 
 ## Operations
 
@@ -167,7 +167,7 @@ To deploy (the repo must be **public** for free Actions minutes and Pages):
 
 | Symptom | Likely cause and fix |
 |---|---|
-| Red "agent hasn't run" banner | Actions schedule delayed or disabled. Check the Actions tab, run `gh workflow enable agent.yml`, then `gh workflow run agent.yml`. |
+| Red "agent hasn't run" banner | The heartbeat stopped and cron is delayed or disabled. Check the Actions tab, run `gh workflow enable heartbeat.yml agent.yml`, then `gh workflow run heartbeat.yml`. |
 | Yahoo `failed` in Status | Yahoo rate-limited the runner's IP. Usually clears within a few runs; Stooq covers daily closes meanwhile. |
 | "Model unavailable (rate limit)" | Your plan's usage limit was reached. The agent waits out the cooldown automatically. |
 | "Model unavailable (auth)" | Token expired or revoked. Rotate it (see above). |
