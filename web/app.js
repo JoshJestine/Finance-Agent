@@ -84,8 +84,8 @@
     const d = state.data;
     if (!d) return;
     renderBanner(d);
-    renderHero(d.latest);
-    renderNarrative(d.latest);
+    renderHero(d.latest, d.health);
+    renderNarrative(d.latest, d.snapshot);
     renderMarkets(d.snapshot);
     renderTrack(d.history, d.accuracy);
     renderSources(d.latest, d.health);
@@ -117,13 +117,15 @@
   }
 
   // ---------- hero ----------
-  function renderHero(latest) {
-    const word = $("hero-word");
+  function renderHero(latest, health) {
     const title = $("hero-title");
     if (!latest || !latest.outlook) {
+      const paused = health && health.agent && health.agent.llm_enabled === false;
       clear(title).append(h("span", { id: "hero-word", text: "No outlook yet" }));
       $("confidence").hidden = true;
-      $("hero-meta").textContent = "The first outlook appears after the agent's first successful run.";
+      $("hero-meta").textContent = paused
+        ? "AI analysis is paused (no model configured). Market data below is still live and updates every 15 minutes."
+        : "The first outlook appears after the agent's next successful model run.";
       return;
     }
     const o = latest.outlook;
@@ -181,7 +183,7 @@
     return (c.source_name || c.source).replace(/ \(.*\)$/, "").replace(/^U\.S\. /, "").split(",")[0];
   }
 
-  function renderNarrative(latest) {
+  function renderNarrative(latest, snapshot) {
     citeSeq = 0;
     const L = latest || {};
     $("summary").textContent = L.summary || "";
@@ -200,7 +202,16 @@
     if (!(L.risks || []).length) risks.append(h("li", {}, h("p", { class: "claim muted", text: "No risks listed." })));
     const cats = clear($("catalysts"));
     for (const c of L.catalysts || []) cats.append(h("li", {}, h("p", { class: "claim", text: c.event }), h("p", { class: "when", text: c.when }), chips(c.citations)));
-    if (!(L.catalysts || []).length) cats.append(h("li", {}, h("p", { class: "claim muted", text: "No scheduled catalysts in the next two weeks." })));
+    if (!(L.catalysts || []).length) {
+      // No model catalysts: fall back to the official calendar so the section is still useful.
+      const upcoming = ((snapshot && snapshot.calendar) || []).filter((e) => !e.released).slice(0, 4);
+      for (const e of upcoming) {
+        const url = safeUrl(e.url);
+        cats.append(h("li", {}, h("p", { class: "claim", text: e.name }), h("p", { class: "when" }, e.when_et,
+          url ? [" · ", h("a", { href: url, rel: "noopener", target: "_blank", text: (e.source || "").toUpperCase() || "Source" })] : null)));
+      }
+      if (!upcoming.length) cats.append(h("li", {}, h("p", { class: "claim muted", text: "No scheduled releases in the next two weeks." })));
+    }
   }
 
   // ---------- markets ----------
