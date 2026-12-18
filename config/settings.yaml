@@ -10,6 +10,7 @@ freshness:
 
 llm:
   default_model: haiku         # Claude Code model alias; override with the CLAUDE_MODEL env var
+  effort: low                  # --effort level (low keeps thinking tokens small); env CLAUDE_EFFORT
   timeout_seconds: 120
   max_age_minutes_open: 120    # refresh the outlook at least this often while markets are open...
   max_age_minutes_closed: 360  # ...and this often while they are closed, even if nothing changed

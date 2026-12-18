@@ -44,6 +44,7 @@ class Freshness(BaseModel):
 
 class LLMSettings(BaseModel):
     default_model: str = "haiku"
+    effort: str = "low"
     timeout_seconds: int = 120
     max_age_minutes_open: int = 120
     max_age_minutes_closed: int = 360
@@ -92,6 +93,7 @@ class Env(BaseModel):
 
     llm_enabled: bool = True
     claude_model: str = "haiku"
+    claude_effort: str = "low"
     claude_bin: str = "claude"
     fred_api_key: str | None = None
     eia_api_key: str | None = None
@@ -106,6 +108,7 @@ class Env(BaseModel):
         return cls(
             llm_enabled=flag not in {"0", "false", "no", "off"},
             claude_model=(e.get("CLAUDE_MODEL") or settings.llm.default_model).strip(),
+            claude_effort=(e.get("CLAUDE_EFFORT") or settings.llm.effort).strip(),
             claude_bin=e.get("CLAUDE_BIN", "claude"),
             fred_api_key=e.get("FRED_API_KEY") or None,
             eia_api_key=e.get("EIA_API_KEY") or None,
