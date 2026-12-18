@@ -1,0 +1,587 @@
+/* US Market Outlook dashboard. Static: reads JSON written by the agent; never calls a model. */
+(() => {
+  "use strict";
+
+  const DATA = "data/";
+  const REFRESH_MS = 5 * 60 * 1000;
+  const $ = (id) => document.getElementById(id);
+  const state = { data: null };
+
+  // ---------- tiny DOM helper (text only; never innerHTML with data) ----------
+  function h(tag, attrs, ...kids) {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v == null || v === false) continue;
+      if (k === "class") el.className = v;
+      else if (k === "text") el.textContent = v;
+      else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+      else el.setAttribute(k, v === true ? "" : v);
+    }
+    for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid instanceof Node ? kid : String(kid));
+    return el;
+  }
+  const SVG = "http://www.w3.org/2000/svg";
+  function s(tag, attrs) {
+    const el = document.createElementNS(SVG, tag);
+    for (const [k, v] of Object.entries(attrs || {})) if (v != null) el.setAttribute(k, v);
+    return el;
+  }
+  const safeUrl = (u) => (typeof u === "string" && /^https?:\/\//i.test(u) ? u : null);
+  const clear = (el) => { while (el.firstChild) el.removeChild(el.firstChild); return el; };
+
+  // ---------- formatting ----------
+  const nf = (dp) => new Intl.NumberFormat("en-US", { minimumFractionDigits: dp, maximumFractionDigits: dp });
+  const fmtNum = (v, dp = 2) => (v == null ? "—" : nf(dp).format(v));
+  const fmtPct = (v, dp = 2) => (v == null ? "—" : (v > 0 ? "+" : v < 0 ? "−" : "") + nf(dp).format(Math.abs(v)) + "%");
+  const fmtBp = (v) => (v == null ? "—" : (v > 0 ? "+" : v < 0 ? "−" : "") + nf(0).format(Math.abs(v)) + " bp");
+  const parse = (iso) => (iso ? new Date(iso.length === 10 ? iso + "T00:00:00Z" : iso) : null);
+  const minutesAgo = (iso) => { const d = parse(iso); return d ? (Date.now() - d.getTime()) / 60000 : null; };
+  function rel(iso) {
+    const m = minutesAgo(iso);
+    if (m == null) return "unknown";
+    if (m < 1) return "just now";
+    if (m < 60) return `${Math.round(m)} min ago`;
+    if (m < 48 * 60) return `${Math.round(m / 60)} h ago`;
+    return `${Math.round(m / 1440)} days ago`;
+  }
+  const etFmt = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const etDay = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", month: "short", day: "numeric" });
+  const utcDay = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
+  const etTime = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  function et(iso) {
+    const d = parse(iso);
+    if (!d) return "—";
+    // Date-only values (daily data) are calendar dates, not instants: never shift them by time zone.
+    if (iso.length === 10) return utcDay.format(d) + " (daily)";
+    return etFmt.format(d) + " ET";
+  }
+  const cap = (x) => (x ? x[0].toUpperCase() + x.slice(1) : x);
+  const GLYPH = { bullish: "▲", bearish: "▼", neutral: "●" };
+  const glyph = (dir) => h("span", { class: `glyph ${dir}`, "aria-hidden": "true", text: GLYPH[dir] || "●" });
+  const dirOf = (v) => (v == null ? "neutral" : v > 0 ? "bullish" : v < 0 ? "bearish" : "neutral");
+
+  // ---------- data ----------
+  async function getJSON(name) {
+    try {
+      const r = await fetch(`${DATA}${name}?t=${Date.now()}`, { cache: "no-store" });
+      return r.ok ? await r.json() : null;
+    } catch { return null; }
+  }
+  async function load() {
+    document.body.classList.add("loading-dim");
+    const [latest, snapshot, health, history, accuracy] = await Promise.all(
+      ["latest.json", "snapshot.json", "health.json", "history.json", "accuracy.json"].map(getJSON));
+    document.body.classList.remove("loading-dim");
+    if (!latest && !snapshot && !health) {
+      if (!state.data) showBanner("crit", "!", "The dashboard couldn't load any data yet. The agent may not have completed its first run.");
+      return;
+    }
+    state.data = { latest, snapshot, health, history, accuracy };
+    render();
+  }
+
+  function render() {
+    const d = state.data;
+    if (!d) return;
+    renderBanner(d);
+    renderHero(d.latest);
+    renderNarrative(d.latest);
+    renderMarkets(d.snapshot);
+    renderTrack(d.history, d.accuracy);
+    renderSources(d.latest, d.health);
+    renderHealth(d.health, d.latest);
+  }
+
+  // ---------- banner ----------
+  function showBanner(kind, icon, text) {
+    const b = $("banner");
+    clear(b).append(h("span", { class: "icon", "aria-hidden": "true", text: icon }), h("span", { text }));
+    b.className = `banner ${kind}`;
+    b.hidden = false;
+  }
+  function renderBanner({ health, latest, snapshot }) {
+    const agent = (health && health.agent) || {};
+    const staleAfter = agent.stale_after_minutes || 45, alertAfter = agent.alert_after_minutes || 120;
+    const age = minutesAgo(agent.last_run_at);
+    const b = $("banner");
+    if (age == null) { b.hidden = true; return; }
+    if (age > alertAfter) {
+      showBanner("crit", "!", `The agent hasn't run for ${rel(agent.last_run_at).replace(" ago", "")}. Everything below may be out of date; the scheduler may be delayed or paused.`);
+    } else if (age > staleAfter) {
+      showBanner("warn", "!", `Data is stale: the last update was ${rel(agent.last_run_at)}. Scheduled runs on the free tier are sometimes delayed.`);
+    } else if (snapshot && snapshot.stale) {
+      showBanner("warn", "!", "Market data sources failed on the latest run; showing the previous snapshot.");
+    } else {
+      b.hidden = true;
+    }
+  }
+
+  // ---------- hero ----------
+  function renderHero(latest) {
+    const word = $("hero-word");
+    const title = $("hero-title");
+    if (!latest || !latest.outlook) {
+      clear(title).append(h("span", { id: "hero-word", text: "No outlook yet" }));
+      $("confidence").hidden = true;
+      $("hero-meta").textContent = "The first outlook appears after the agent's first successful run.";
+      return;
+    }
+    const o = latest.outlook;
+    clear(title).append(glyph(o), h("span", { id: "hero-word", text: cap(o) + "." }));
+    $("hero-eyebrow").textContent = `US stock market outlook · ${latest.horizon === "1 week" ? "next week" : "next session"}`;
+    const c = Math.max(0, Math.min(100, latest.confidence));
+    const meter = $("confidence").querySelector(".meter");
+    meter.setAttribute("aria-valuenow", String(c));
+    meter.setAttribute("aria-valuetext", `${c} out of 100`);
+    requestAnimationFrame(() => { meter.querySelector(".meter-fill").style.width = c + "%"; });
+    clear($("confidence-label")).append(
+      `${c}% confidence `,
+      h("span", { class: "muted", text: c < 55 ? "· close to a coin flip" : c < 70 ? "· a modest lean" : "· a firmer lean, still uncertain" }));
+    $("confidence").hidden = false;
+    const placeholder = latest.is_placeholder ? " · placeholder (no AI model)" : "";
+    $("hero-meta").textContent = `Outlook generated ${rel(latest.generated_at)} (${et(latest.generated_at)})${placeholder}`;
+
+    const note = $("model-note");
+    const ms = latest.model_status || {};
+    const outlookAge = minutesAgo(latest.generated_at);
+    if (ms.available === false) {
+      note.textContent = ms.kind === "disabled"
+        ? `Model calls are paused by the operator. This is the last valid outlook, from ${rel(latest.generated_at)}; treat it as stale.`
+        : `The AI model is temporarily unavailable (${(ms.kind || "error").replace("_", " ")}). Showing the last valid outlook from ${rel(latest.generated_at)}; it is stale.${ms.retry_after ? " Next attempt after " + et(ms.retry_after) + "." : ""}`;
+      note.hidden = false;
+    } else if (outlookAge != null && outlookAge > 12 * 60) {
+      note.textContent = `This outlook is ${rel(latest.generated_at).replace(" ago", "")} old; treat it as stale.`;
+      note.hidden = false;
+    } else note.hidden = true;
+  }
+
+  // ---------- citations ----------
+  let citeSeq = 0;
+  function chips(citations) {
+    const wrap = h("div", { class: "chips" });
+    for (const c of citations || []) {
+      const id = `cite-${++citeSeq}`;
+      const detail = h("div", { class: "cite-detail", id, hidden: true },
+        h("dl", {},
+          h("dt", { text: "Data" }), h("dd", { text: c.label }),
+          h("dt", { text: "Value" }), h("dd", { text: c.value }),
+          h("dt", { text: "Source" }), h("dd", {}, safeUrl(c.url) ? h("a", { href: c.url, rel: "noopener", target: "_blank", text: c.source_name }) : c.source_name),
+          h("dt", { text: "As of" }), h("dd", { text: et(c.as_of) + (c.live ? " · live" : "") })));
+      const btn = h("button", {
+        class: "chip", type: "button", "aria-expanded": "false", "aria-controls": id,
+        onclick: () => { const open = btn.getAttribute("aria-expanded") === "true"; btn.setAttribute("aria-expanded", String(!open)); detail.hidden = open; },
+      }, h("span", { class: "id", text: c.id }), shortSource(c));
+      wrap.append(btn, detail);
+    }
+    return wrap;
+  }
+  function shortSource(c) {
+    if (c.kind === "headline") return c.value;          // publisher name
+    if (c.kind === "event") return "Calendar";
+    return (c.source_name || c.source).replace(/ \(.*\)$/, "").replace(/^U\.S\. /, "").split(",")[0];
+  }
+
+  function renderNarrative(latest) {
+    citeSeq = 0;
+    const L = latest || {};
+    $("summary").textContent = L.summary || "";
+    clear($("summary-cites")).append(...(L.summary ? chips(L.summary_citations).childNodes : []));
+    $("uncertainty").textContent = L.uncertainty_note ? `Uncertainty: ${L.uncertainty_note}` : "";
+
+    const drivers = clear($("drivers"));
+    for (const d of L.drivers || []) {
+      drivers.append(h("li", {},
+        h("span", { class: "dir" }, glyph(d.direction), cap(d.direction)),
+        h("p", { class: "claim", text: d.claim }),
+        chips(d.citations)));
+    }
+    const risks = clear($("risks"));
+    for (const r of L.risks || []) risks.append(h("li", {}, h("p", { class: "claim", text: r.text }), chips(r.citations)));
+    if (!(L.risks || []).length) risks.append(h("li", {}, h("p", { class: "claim muted", text: "No risks listed." })));
+    const cats = clear($("catalysts"));
+    for (const c of L.catalysts || []) cats.append(h("li", {}, h("p", { class: "claim", text: c.event }), h("p", { class: "when", text: c.when }), chips(c.citations)));
+    if (!(L.catalysts || []).length) cats.append(h("li", {}, h("p", { class: "claim muted", text: "No scheduled catalysts in the next two weeks." })));
+  }
+
+  // ---------- markets ----------
+  function spark(values) {
+    if (!values || values.length < 2) return null;
+    const w = 200, hgt = 40, pad = 4;
+    const min = Math.min(...values), max = Math.max(...values), span = max - min || 1;
+    const x = (i) => pad + (i * (w - 2 * pad)) / (values.length - 1);
+    const y = (v) => hgt - pad - ((v - min) / span) * (hgt - 2 * pad);
+    const d = values.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("");
+    const svg = s("svg", { class: "spark", viewBox: `0 0 ${w} ${hgt}`, preserveAspectRatio: "none", "aria-hidden": "true", focusable: "false" });
+    svg.append(s("path", { d, "vector-effect": "non-scaling-stroke" }));
+    const lx = x(values.length - 1), ly = y(values[values.length - 1]);
+    const dot = s("circle", { cx: lx, cy: ly, r: 3.5, "vector-effect": "non-scaling-stroke" });
+    svg.append(dot);
+    return svg;
+  }
+  function quoteCard(q) {
+    if (q.hidden) {
+      return h("article", { class: "quote" }, h("p", { class: "quote-name", text: q.name }), h("p", { class: "muted", text: "Hidden (licence restrictions)" }));
+    }
+    const isYield = q.unit === "yield";
+    const price = isYield ? `${fmtNum(q.price, 3)}%` : fmtNum(q.price, q.price >= 1000 ? 0 : 2);
+    const chgVal = isYield ? q.change_bp : q.change_pct;
+    const chgText = isYield ? fmtBp(q.change_bp) : fmtPct(q.change_pct);
+    const dir = dirOf(chgVal);
+    return h("article", { class: "quote", "aria-label": `${q.name}: ${price}, ${chgText}` },
+      h("div", { class: "quote-head" },
+        h("p", { class: "quote-name", text: q.name }),
+        h("span", { class: `badge ${q.live ? "live" : "stale"}`, text: q.live ? "Live" : "As of close" })),
+      h("p", { class: "quote-price", text: price }),
+      h("p", { class: "quote-chg" }, glyph(dir), chgText, h("span", { class: "muted", text: isYield ? " vs prior close" : " today" })),
+      spark(q.spark),
+      h("p", { class: "quote-foot" },
+        h("span", { text: et(q.as_of) }),
+        safeUrl(q.url) ? h("a", { href: q.url, rel: "noopener", target: "_blank", text: q.source === "yahoo" ? "Yahoo" : q.source }) : null));
+  }
+  function cryptoCard(key, c, name, sparkFrom) {
+    const el = quoteCard({
+      name, price: c.price, change_pct: c.change_24h_pct, unit: "price",
+      live: (minutesAgo(c.as_of) ?? 999) < 60, as_of: c.as_of,
+      url: `https://www.coingecko.com/en/coins/${key === "btc" ? "bitcoin" : "ethereum"}`,
+      source: "CoinGecko", spark: sparkFrom ? sparkFrom.spark : [],
+    });
+    const m = el.querySelector(".quote-chg .muted");
+    if (m) m.textContent = " 24h";
+    return el;
+  }
+
+  function heatColor(v) {
+    const css = getComputedStyle(document.documentElement);
+    const max = parseFloat(css.getPropertyValue("--heat-max")) || 60;
+    const t = Math.max(-1, Math.min(1, (v || 0) / 2));   // ±2% saturates
+    const p = Math.round(Math.abs(t) * max);
+    return `color-mix(in oklab, var(${t >= 0 ? "--bull" : "--bear"}) ${p}%, var(--heat-mid))`;
+  }
+
+  function renderMarkets(snap) {
+    if (!snap) return;
+    const sess = snap.session || {};
+    const open = sess.state === "open";
+    const sub = open
+      ? "US markets are open. Equity quotes are live (typically delayed up to 15 minutes by the source)."
+      : `US markets are ${sess.state === "holiday" ? "closed for a holiday" : sess.state === "pre" ? "in pre-market" : sess.state === "post" ? "in after-hours" : "closed"}. Equity figures are as of the last close; futures, crypto and FX trade around the clock. Next open ${et(sess.next_open_utc)}.`;
+    $("markets-sub").textContent = sub + (snap.stale ? " Showing the previous snapshot because sources failed." : "");
+
+    const g = snap.groups || {};
+    const fill = (id, items) => { const el = clear($(id)); for (const q of items || []) el.append(quoteCard(q)); if (!(items || []).length) el.append(h("p", { class: "empty", text: "No data this run." })); };
+    fill("g-index", g.index);
+    fill("g-volatility", g.volatility);
+    fill("g-futures", g.futures);
+
+    const macro = clear($("g-macro"));
+    for (const q of [...(g.commodities || []), ...(g.fx || [])]) macro.append(quoteCard(q));
+    const cr = snap.crypto || {};
+    for (const [key, name] of [["btc", "Bitcoin"], ["eth", "Ether"]]) {
+      const yq = (g.crypto || []).find((q) => q.key === key);
+      if (cr[key]) macro.append(cryptoCard(key, cr[key], name, yq));
+      else if (yq) macro.append(quoteCard(yq));
+    }
+    if (vixPct(snap) != null) {
+      const v = $("g-volatility").querySelector(".quote");
+      if (v) v.append(h("p", { class: "caption", text: `1-year percentile: ${vixPct(snap)}th (higher = more fear than usual).` }));
+    }
+
+    // sector heat grid (diverging, value always printed as text)
+    const heat = clear($("g-sector"));
+    const sectors = [...(g.sector || [])].sort((a, b) => (b.change_pct ?? -99) - (a.change_pct ?? -99));
+    for (const q of sectors) {
+      heat.append(h("div", { class: "cell", role: "listitem", style: `background:${heatColor(q.change_pct)}`, "aria-label": `${q.name} ${fmtPct(q.change_pct)}` },
+        h("p", { class: "n", text: q.name }), h("p", { class: "s", text: q.symbol }),
+        h("p", { class: "v" }, h("span", { class: "visually-hidden", text: q.change_pct > 0 ? "up " : q.change_pct < 0 ? "down " : "" }), fmtPct(q.change_pct))));
+    }
+    const b = snap.breadth || {};
+    $("breadth").textContent = b.sectors_total
+      ? `${b.sectors_up} of ${b.sectors_total} sectors are up today; ${b.sectors_above_50dma} of ${b.sectors_total} are above their 50-day average.` +
+        (b.rsp_minus_spy_1m != null ? ` Equal-weight vs cap-weight S&P 500 over 1 month: ${fmtPct(b.rsp_minus_spy_1m)}.` : "") +
+        " Shading: blue is up, red is down, and stronger shades mean bigger moves (capped at ±2%)."
+      : "";
+
+    // rates
+    const rates = clear($("g-rates"));
+    const rq = Object.fromEntries((g.rates || []).map((q) => [q.key, q]));
+    const off = (snap.rates || {}).official || {};
+    const curve = (snap.rates || {}).curve || {};
+    const tbl = h("table", { class: "rates-table" },
+      h("caption", { class: "visually-hidden", text: "US Treasury yields" }),
+      h("thead", {}, h("tr", {}, h("th", { scope: "col", text: "Maturity" }), h("th", { scope: "col", text: "Intraday" }), h("th", { scope: "col", text: "Change" }), h("th", { scope: "col", text: "Official close" }))),
+      h("tbody", {}, ...[["2-year", null, "us2y"], ["5-year", "us5y", null], ["10-year", "us10y", "us10y"], ["30-year", "us30y", "us30y"]].map(([lbl, k, ok]) => {
+        const q = k ? rq[k] : null;
+        return h("tr", {}, h("th", { scope: "row", text: lbl }),
+          h("td", { text: q && !q.hidden ? fmtNum(q.price, 3) + "%" : "—" }),
+          h("td", { text: q && !q.hidden ? fmtBp(q.change_bp) : "—" }),
+          h("td", { text: ok && off[ok] != null ? fmtNum(off[ok], 2) + "%" : "—" }));
+      })));
+    rates.append(tbl,
+      h("p", { class: "caption", text:
+        `Curve (official${off.date ? ", " + off.date : ""}): 2s10s ${curve.spread_2s10s_bp != null ? fmtBp(curve.spread_2s10s_bp) : "—"}, 10s30s ${curve.spread_10s30s_bp != null ? fmtBp(curve.spread_10s30s_bp) : "—"}. ` +
+        "Intraday yields from Yahoo; official daily par yields from " + (off.source === "fred" ? "FRED." : "the U.S. Treasury.") }));
+
+    // headlines
+    const news = clear($("news"));
+    for (const n of snap.headlines || []) {
+      const url = safeUrl(n.link);
+      news.append(h("li", {},
+        url ? h("a", { href: url, rel: "noopener", target: "_blank", text: n.title }) : h("span", { text: n.title }),
+        h("span", { class: "meta" }, `${n.source} · ${rel(n.published)}`, n.market_moving ? h("span", { class: "flag", text: "market-moving" }) : null)));
+    }
+    if (!(snap.headlines || []).length) news.append(h("li", { class: "empty", text: "No headlines available." }));
+  }
+  const vixPct = (snap) => (snap.vix_percentile_1y == null ? null : Math.round(snap.vix_percentile_1y));
+
+  // ---------- tooltip ----------
+  const tip = () => $("tooltip");
+  function showTip(x, y, title, lines) {
+    const t = clear(tip());
+    t.append(h("strong", { text: title }), ...lines.map((l) => h("div", { text: l })));
+    t.hidden = false;
+    const r = t.getBoundingClientRect();
+    t.style.left = Math.min(window.innerWidth - r.width - 8, Math.max(8, x + 14)) + "px";
+    t.style.top = Math.max(8, y - r.height - 12) + "px";
+  }
+  const hideTip = () => { tip().hidden = true; };
+
+  // ---------- track record ----------
+  function renderTrack(history, acc) {
+    $("method").textContent = acc ? acc.method : "Accuracy is computed once official calls have been scored.";
+    const stats = clear($("accuracy-stats"));
+    const w = (acc && acc.windows) || {};
+    for (const [key, label] of [["30d", "Hit rate · 30 days"], ["90d", "Hit rate · 90 days"], ["all", "Hit rate · all time"]]) {
+      const x = w[key] || {};
+      const has = x.n > 0;
+      const better = has && x.baseline_bullish_hit_rate != null ? x.hit_rate - x.baseline_bullish_hit_rate : null;
+      stats.append(h("div", { class: "stat" },
+        h("p", { class: "k", text: label }),
+        h("p", { class: "v", text: has ? `${fmtNum(x.hit_rate, 0)}%` : "—" }),
+        h("p", { class: "d", text: has
+          ? `${x.n} scored call${x.n === 1 ? "" : "s"} · always-bullish baseline ${fmtNum(x.baseline_bullish_hit_rate, 0)}%${better != null ? (better >= 0 ? " (beating it)" : " (trailing it)") : ""}`
+          : "No scored calls yet" })));
+    }
+    stats.append(h("div", { class: "stat" }, h("p", { class: "k", text: "Awaiting score" }),
+      h("p", { class: "v", text: String((acc && acc.pending) || 0) }), h("p", { class: "d", text: "Scored after the session closes" })));
+
+    renderHistoryChart((history && history.outlooks) || []);
+    renderCalibration((acc && acc.calibration) || []);
+
+    const recent = clear($("recent-calls"));
+    const rows = (acc && acc.recent) || [];
+    if (!rows.length) { recent.append(h("p", { class: "empty", text: "The first official call is recorded before the next session opens and scored after it closes." })); return; }
+    recent.append(h("div", { class: "tbl-wrap" }, h("table", { class: "tbl" },
+      h("thead", {}, h("tr", {}, ...["Session", "Call", "Conf.", "SPY", "Result"].map((t) => h("th", { scope: "col", text: t })))),
+      h("tbody", {}, ...rows.slice(0, 10).map((r) => h("tr", {},
+        h("td", { text: r.session_date }),
+        h("td", {}, glyph(r.outlook), " ", cap(r.outlook)),
+        h("td", { text: `${r.confidence}%` }),
+        h("td", { text: r.return_pct == null ? "—" : fmtPct(r.return_pct) }),
+        h("td", { text: r.hit == null ? "Pending" : r.hit ? "✓ Hit" : "✗ Miss" })))))));
+  }
+
+  function renderHistoryChart(items) {
+    const box = clear($("history-chart"));
+    const tableBox = clear($("history-table"));
+    if (!items.length) { box.append(h("p", { class: "empty", text: "History builds up as the agent runs." })); return; }
+    const W = 800, H = 230, L = 36, R = 12, T = 12, B = 28;
+    const t = items.map((i) => parse(i.generated_at).getTime());
+    const t0 = Math.min(...t), t1 = Math.max(...t), span = t1 - t0 || 1;
+    const x = (v) => L + ((v - t0) / span) * (W - L - R);
+    const y = (c) => T + (1 - c / 100) * (H - T - B);
+    const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `Outlook confidence over the last 30 days, ${items.length} outlooks. Use the table below for exact values.`, tabindex: "0" });
+    for (const v of [0, 50, 100]) {
+      svg.append(s("line", { class: "gridline", x1: L, x2: W - R, y1: y(v), y2: y(v) }));
+      const lbl = s("text", { class: "axis-label", x: L - 8, y: y(v) + 4, "text-anchor": "end" }); lbl.textContent = v; svg.append(lbl);
+    }
+    const ticks = 4;
+    for (let i = 0; i <= ticks; i++) {
+      const tv = t0 + (span * i) / ticks;
+      const lbl = s("text", { class: "axis-label", x: x(tv), y: H - 8, "text-anchor": i === 0 ? "start" : i === ticks ? "end" : "middle" });
+      lbl.textContent = (span < 2 * 86400000 ? etTime : etDay).format(new Date(tv)); svg.append(lbl);
+    }
+    svg.append(s("path", { class: "series-line", d: items.map((it, i) => `${i ? "L" : "M"}${x(t[i]).toFixed(1)},${y(it.confidence).toFixed(1)}`).join("") }));
+    const cross = s("line", { class: "crosshair", y1: T, y2: H - B, visibility: "hidden" });
+    svg.append(cross);
+    const r = 5;
+    items.forEach((it, i) => {
+      const cx = x(t[i]), cy = y(it.confidence);
+      const shape = it.outlook === "bullish" ? s("path", { d: `M${cx},${cy - r - 1}L${cx + r + 1},${cy + r}L${cx - r - 1},${cy + r}Z` })
+        : it.outlook === "bearish" ? s("path", { d: `M${cx - r - 1},${cy - r}L${cx + r + 1},${cy - r}L${cx},${cy + r + 1}Z` })
+        : s("circle", { cx, cy, r });
+      shape.setAttribute("class", `pt ${it.outlook}`);
+      svg.append(shape);
+    });
+    let active = items.length - 1;
+    const show = (i, clientX, clientY) => {
+      active = i;
+      const it = items[i];
+      cross.setAttribute("x1", x(t[i])); cross.setAttribute("x2", x(t[i])); cross.setAttribute("visibility", "visible");
+      const rect = svg.getBoundingClientRect();
+      const px = clientX ?? rect.left + (x(t[i]) / W) * rect.width;
+      const py = clientY ?? rect.top + (y(it.confidence) / H) * rect.height;
+      showTip(px, py, `${cap(it.outlook)} · ${it.confidence}%`, [et(it.generated_at), (it.summary || "").slice(0, 140) + ((it.summary || "").length > 140 ? "…" : "")]);
+    };
+    const hit = s("rect", { class: "hit", x: L, y: T, width: W - L - R, height: H - T - B });
+    hit.addEventListener("pointermove", (e) => {
+      const rect = svg.getBoundingClientRect();
+      const sx = ((e.clientX - rect.left) / rect.width) * W;
+      let best = 0, bd = Infinity;
+      t.forEach((tv, i) => { const dd = Math.abs(x(tv) - sx); if (dd < bd) { bd = dd; best = i; } });
+      show(best, e.clientX, e.clientY);
+    });
+    hit.addEventListener("pointerleave", () => { cross.setAttribute("visibility", "hidden"); hideTip(); });
+    svg.append(hit);
+    svg.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowLeft") { show(Math.max(0, active - 1)); e.preventDefault(); }
+      if (e.key === "ArrowRight") { show(Math.min(items.length - 1, active + 1)); e.preventDefault(); }
+      if (e.key === "Escape") { hideTip(); cross.setAttribute("visibility", "hidden"); }
+    });
+    svg.addEventListener("focus", () => show(active));
+    svg.addEventListener("blur", () => { hideTip(); cross.setAttribute("visibility", "hidden"); });
+    box.append(svg);
+
+    tableBox.append(h("div", { class: "tbl-wrap" }, h("table", { class: "tbl" },
+      h("thead", {}, h("tr", {}, ...["Generated (ET)", "Outlook", "Confidence", "Session"].map((x) => h("th", { scope: "col", text: x })))),
+      h("tbody", {}, ...[...items].reverse().slice(0, 200).map((it) => h("tr", {},
+        h("td", { text: et(it.generated_at) }), h("td", { text: cap(it.outlook) }), h("td", { text: `${it.confidence}%` }), h("td", { text: it.session || "" })))))));
+  }
+
+  function renderCalibration(buckets) {
+    const box = clear($("calibration-chart"));
+    if (!buckets.some((b) => b.n > 0)) { box.append(h("p", { class: "empty", text: "Calibration appears once calls are scored. A well-calibrated model is right more often when it is more confident." })); return; }
+    const W = 400, rowH = 44, L = 64, R = 96, H = buckets.length * rowH + 8;
+    const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Hit rate by confidence bucket: " + buckets.map((b) => `${b.range}%: ${b.n ? b.hit_rate + "% of " + b.n : "no calls"}`).join("; ") });
+    buckets.forEach((b, i) => {
+      const yy = 8 + i * rowH, bh = 18, bw = W - L - R;
+      const lab = s("text", { class: "axis-label", x: L - 10, y: yy + bh / 2 + 4, "text-anchor": "end" }); lab.textContent = `${b.range}%`; svg.append(lab);
+      svg.append(s("rect", { class: "bar-bg", x: L, y: yy, width: bw, height: bh, rx: 4 }));
+      if (b.n > 0) {
+        const len = Math.max(4, (b.hit_rate / 100) * bw);
+        const bar = s("rect", { class: "bar", x: L, y: yy, width: len, height: bh, rx: 4 });
+        bar.addEventListener("pointermove", (e) => showTip(e.clientX, e.clientY, `Confidence ${b.range}%`, [`Hit rate ${b.hit_rate}%`, `${b.n} scored call${b.n === 1 ? "" : "s"}`]));
+        bar.addEventListener("pointerleave", hideTip);
+        svg.append(bar);
+      }
+      const v = s("text", { class: "value-label", x: L + bw + 8, y: yy + bh / 2 + 5 });
+      v.textContent = b.n ? `${fmtNum(b.hit_rate, 0)}% · n=${b.n}` : "no calls";
+      svg.append(v);
+    });
+    box.append(svg);
+  }
+
+  // ---------- sources ----------
+  function renderSources(latest, health) {
+    const list = clear($("sources-list"));
+    const reg = (latest && latest.sources) || {};
+    const hs = (health && health.sources) || {};
+    const claims = {};
+    const add = (where, text, cites) => (cites || []).forEach((c) => {
+      const list = (claims[c.source] = claims[c.source] || []);
+      const hit = list.find((x) => x.where === where);
+      if (hit) { if (!hit.ids.includes(c.id)) hit.ids.push(c.id); }
+      else list.push({ where, text, ids: [c.id] });
+    });
+    if (latest) {
+      add("Summary", latest.summary, latest.summary_citations);
+      (latest.drivers || []).forEach((d, i) => add(`Driver ${i + 1}`, d.claim, d.citations));
+      (latest.risks || []).forEach((r, i) => add(`Risk ${i + 1}`, r.text, r.citations));
+      (latest.catalysts || []).forEach((c, i) => add(`Catalyst ${i + 1}`, c.event, c.citations));
+    }
+    const keys = Object.keys(reg).length ? Object.keys(reg) : Object.keys(hs);
+    for (const k of keys) {
+      if (k === "indicators") continue;
+      const info = reg[k] || hs[k] || {};
+      const st = hs[k] || {};
+      const uniq = claims[k] || [];
+      list.append(h("article", { class: "source" },
+        h("h3", {}, st.status ? h("span", { class: `status-dot ${st.status}`, "aria-hidden": "true" }) : null,
+          safeUrl(info.url) ? h("a", { href: info.url, rel: "noopener", target: "_blank", text: info.name }) : info.name || k),
+        h("p", { class: "lic", text: info.license || "" }),
+        st.status ? h("p", { class: "lic", text: `Status: ${st.status}${st.as_of ? " · data as of " + et(st.as_of) : ""}` }) : null,
+        uniq.length ? h("ul", {}, ...uniq.slice(0, 8).map((c) => h("li", {}, h("strong", { text: `${c.where} (${c.ids.join(", ")}): ` }), c.text.length > 120 ? c.text.slice(0, 120) + "…" : c.text)))
+          : h("p", { class: "none", text: "Not cited in the current outlook." })));
+    }
+  }
+
+  // ---------- health ----------
+  function renderHealth(health, latest) {
+    const stats = clear($("health-stats"));
+    const a = (health && health.agent) || {};
+    const runs = (health && health.runs) || [];
+    const last = runs[0] || {};
+    const cd = a.cooldown || {};
+    const coolingUntil = cd.until && parse(cd.until) > new Date() ? cd.until : null;
+    const modelState = !a.llm_enabled ? "Paused" : coolingUntil ? "Backing off" : (latest && latest.model_status && latest.model_status.available === false) ? "Unavailable" : "Available";
+    const tiles = [
+      ["Last run", rel(a.last_run_at), `${cap(a.last_status || "unknown")} · ${last.duration_ms != null ? (last.duration_ms / 1000).toFixed(1) + " s" : ""}`, a.last_status],
+      ["Model", modelState, coolingUntil ? `Retrying after ${et(coolingUntil)} (${(cd.last_error_kind || "").replace("_", " ")})` : `Alias: ${a.model_alias || "—"}`, null],
+      ["Last model call", last.llm && last.llm.called ? "This run" : (latest ? rel(latest.generated_at) : "—"), last.llm ? (last.llm.reason || "") : "", null],
+      ["Schedule", "Every 15 min", "GitHub Actions cron; delays happen under load", null],
+    ];
+    for (const [k, v, d, st] of tiles) {
+      stats.append(h("div", { class: "stat" }, h("p", { class: "k", text: k }),
+        h("p", { class: "v" }, st ? h("span", { class: `status-dot ${st === "ok" ? "ok" : st}`, "aria-hidden": "true" }) : null, v),
+        h("p", { class: "d", text: d })));
+    }
+
+    const fr = clear($("freshness"));
+    const src = (health && health.sources) || {};
+    fr.append(h("div", { class: "tbl-wrap" }, h("table", { class: "tbl" },
+      h("thead", {}, h("tr", {}, ...["Source", "Status", "Data as of", "Fetched", "Latency", "Note"].map((t) => h("th", { scope: "col", text: t })))),
+      h("tbody", {}, ...Object.entries(src).map(([k, v]) => h("tr", {},
+        h("td", { text: v.name || k }),
+        h("td", {}, h("span", { class: `status-dot ${v.status}`, "aria-hidden": "true" }), cap(v.status)),
+        h("td", { text: v.as_of ? et(v.as_of) : "—" }),
+        h("td", { text: rel(v.fetched_at) }),
+        h("td", { text: v.latency_ms ? `${v.latency_ms} ms` : "—" }),
+        h("td", { text: v.error || v.detail || v.fallback_used || "" })))))));
+
+    const rr = clear($("runs"));
+    for (const r of [...runs].reverse()) {
+      const label = `${et(r.started_at)}: ${r.status}${r.llm && r.llm.called ? ", model called" : ""}`;
+      const el = h("div", { class: `run ${r.status}${r.llm && r.llm.called ? " llm" : ""}`, role: "listitem", "aria-label": label, tabindex: "0" });
+      el.addEventListener("pointermove", (e) => showTip(e.clientX, e.clientY, et(r.started_at), [`Status: ${r.status}`, r.llm ? `Model: ${r.llm.reason || ""}` : "", r.sources_failed && r.sources_failed.length ? `Failed: ${r.sources_failed.join(", ")}` : ""].filter(Boolean)));
+      el.addEventListener("pointerleave", hideTip);
+      el.addEventListener("focus", () => { const b = el.getBoundingClientRect(); showTip(b.left, b.top, et(r.started_at), [`Status: ${r.status}`, r.llm ? `Model: ${r.llm.reason || ""}` : ""]); });
+      el.addEventListener("blur", hideTip);
+      rr.append(el);
+    }
+    $("footer-build").textContent = a.version ? `Agent v${a.version} · data refreshes every 15 minutes; this page re-checks every 5 minutes.` : "";
+  }
+
+  // ---------- theme + motion ----------
+  function setupTheme() {
+    const btn = document.querySelector(".theme-toggle");
+    btn.addEventListener("click", () => {
+      const cur = document.documentElement.dataset.theme
+        || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+      const next = cur === "dark" ? "light" : "dark";
+      document.documentElement.dataset.theme = next;
+      try { localStorage.setItem("theme", next); } catch {}
+      render();
+    });
+    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", render);
+  }
+  function setupReveal() {
+    const els = document.querySelectorAll(".reveal");
+    if (!("IntersectionObserver" in window) || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      els.forEach((e) => e.classList.add("in")); return;
+    }
+    const io = new IntersectionObserver((entries) => entries.forEach((en) => {
+      if (en.isIntersecting) { en.target.classList.add("in"); io.unobserve(en.target); }
+    }), { rootMargin: "0px 0px -8% 0px" });
+    els.forEach((e) => io.observe(e));
+    // Safety net: content must never stay hidden if the observer doesn't fire (embedded views, odd browsers).
+    setTimeout(() => els.forEach((e) => e.classList.add("in")), 2500);
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    setupTheme();
+    setupReveal();
+    load();
+    setInterval(() => { if (!document.hidden) load(); }, REFRESH_MS);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
+    window.addEventListener("scroll", hideTip, { passive: true });
+  });
+})();

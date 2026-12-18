@@ -36,5 +36,7 @@ def fetch(now: datetime | None = None, path: Path | None = None,
     last_date = events[-1]["date"]
     days_left = (datetime.fromisoformat(events[-1]["when_utc"].replace("Z", "+00:00")) - now).days
     status = "ok" if days_left > 30 else "degraded"
-    detail = None if status == "ok" else f"calendar.yaml ends {last_date}; refresh it from official schedules"
-    return SourceResult(key="calendar", status=status, data={"events": window}, as_of=last_date, detail=detail)
+    detail = (f"schedule covers through {last_date}" if status == "ok"
+              else f"calendar.yaml ends {last_date}; refresh it from official schedules")
+    return SourceResult(key="calendar", status=status, data={"events": window, "covers_through": last_date},
+                        as_of=None, detail=detail)

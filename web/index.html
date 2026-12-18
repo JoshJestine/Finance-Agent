@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>US Market Outlook</title>
+  <meta name="description" content="An autonomous, sourced outlook on the US stock market, refreshed every 15 minutes. Informational only; not investment advice.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231d1d1f'/%3E%3Cpath d='M7 21l6-6 4 4 8-9' stroke='%23fff' stroke-width='2.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <script>
+    // Apply a saved theme before first paint to avoid a flash.
+    (function () { try { var q = new URLSearchParams(location.search).get("theme"); var t = q || localStorage.getItem("theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {} })();
+  </script>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="nav" role="banner">
+    <div class="nav-inner">
+      <a class="brand" href="#top" aria-label="US Market Outlook, top of page">
+        <svg aria-hidden="true" viewBox="0 0 32 32" width="22" height="22"><rect width="32" height="32" rx="8" fill="currentColor"/><path d="M7 21l6-6 4 4 8-9" stroke="var(--bg)" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>Market Outlook</span>
+      </a>
+      <nav aria-label="Sections">
+        <ul class="nav-links">
+          <li><a href="#outlook">Outlook</a></li>
+          <li><a href="#markets">Markets</a></li>
+          <li><a href="#history">Track record</a></li>
+          <li><a href="#sources">Sources</a></li>
+          <li><a href="#health">Status</a></li>
+        </ul>
+      </nav>
+      <button class="theme-toggle" type="button" aria-label="Switch color theme" title="Switch color theme">
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <div id="banner" class="banner" role="status" aria-live="polite" hidden></div>
+
+    <section id="outlook" class="hero" aria-labelledby="hero-title">
+      <p class="eyebrow" id="hero-eyebrow">US stock market outlook</p>
+      <h1 id="hero-title" class="hero-title"><span id="hero-word">Loading…</span></h1>
+      <div class="confidence" id="confidence" hidden>
+        <div class="meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-labelledby="confidence-label">
+          <div class="meter-fill"></div>
+          <div class="meter-mid" aria-hidden="true"></div>
+        </div>
+        <p id="confidence-label" class="confidence-label"></p>
+      </div>
+      <p class="hero-meta" id="hero-meta"></p>
+      <p class="hero-note" id="model-note" hidden></p>
+    </section>
+
+    <section class="section reveal" aria-labelledby="summary-title">
+      <h2 id="summary-title" class="visually-hidden">Summary</h2>
+      <p class="summary" id="summary"></p>
+      <div class="chips" id="summary-cites" aria-label="Sources for the summary"></div>
+      <p class="uncertainty" id="uncertainty"></p>
+    </section>
+
+    <section class="section reveal" aria-labelledby="drivers-title">
+      <h2 id="drivers-title" class="section-title">What's driving it</h2>
+      <p class="section-sub">Every claim links to the data point behind it. Select a source chip to see the value and when it was observed.</p>
+      <ol class="cards drivers" id="drivers"></ol>
+    </section>
+
+    <section class="section reveal two-col" aria-label="Risks and catalysts">
+      <div>
+        <h2 class="section-title">Key risks</h2>
+        <ul class="cards compact" id="risks"></ul>
+      </div>
+      <div>
+        <h2 class="section-title">Upcoming catalysts</h2>
+        <ul class="cards compact" id="catalysts"></ul>
+      </div>
+    </section>
+
+    <section id="markets" class="section reveal" aria-labelledby="markets-title">
+      <h2 id="markets-title" class="section-title">Markets right now</h2>
+      <p class="section-sub" id="markets-sub"></p>
+
+      <h3 class="group-title">Indices</h3>
+      <div class="grid quotes" id="g-index"></div>
+
+      <h3 class="group-title">Sectors <span class="muted">· change today</span></h3>
+      <div class="heat" id="g-sector" role="list"></div>
+      <p class="caption" id="breadth"></p>
+
+      <div class="grid two">
+        <div>
+          <h3 class="group-title">Rates</h3>
+          <div class="card" id="g-rates"></div>
+        </div>
+        <div>
+          <h3 class="group-title">Volatility</h3>
+          <div class="grid quotes one" id="g-volatility"></div>
+        </div>
+      </div>
+
+      <h3 class="group-title">Futures</h3>
+      <div class="grid quotes" id="g-futures"></div>
+
+      <h3 class="group-title">Commodities, dollar &amp; crypto</h3>
+      <div class="grid quotes" id="g-macro"></div>
+
+      <h3 class="group-title">Headlines</h3>
+      <ul class="card news" id="news"></ul>
+    </section>
+
+    <section id="history" class="section reveal" aria-labelledby="history-title">
+      <h2 id="history-title" class="section-title">Track record</h2>
+      <p class="section-sub" id="method"></p>
+      <div class="grid stats" id="accuracy-stats"></div>
+
+      <div class="card chart-card">
+        <div class="chart-head">
+          <h3 class="card-title">Outlook history <span class="muted">· last 30 days</span></h3>
+          <ul class="legend" aria-label="Legend">
+            <li><span class="mk mk-bullish" aria-hidden="true"></span>Bullish</li>
+            <li><span class="mk mk-neutral" aria-hidden="true"></span>Neutral</li>
+            <li><span class="mk mk-bearish" aria-hidden="true"></span>Bearish</li>
+          </ul>
+        </div>
+        <div class="chart" id="history-chart"></div>
+        <details class="table-view">
+          <summary>Show as table</summary>
+          <div id="history-table"></div>
+        </details>
+      </div>
+
+      <div class="grid two">
+        <div class="card chart-card">
+          <h3 class="card-title">Calibration <span class="muted">· hit rate by confidence</span></h3>
+          <div class="chart" id="calibration-chart"></div>
+        </div>
+        <div class="card">
+          <h3 class="card-title">Recent official calls</h3>
+          <div id="recent-calls"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="sources" class="section reveal" aria-labelledby="sources-title">
+      <h2 id="sources-title" class="section-title">Sources</h2>
+      <p class="section-sub">Where each number comes from, its licence terms, and the claims in the current outlook that rely on it.</p>
+      <div class="cards sources" id="sources-list"></div>
+    </section>
+
+    <section id="health" class="section reveal" aria-labelledby="health-title">
+      <h2 id="health-title" class="section-title">Agent status</h2>
+      <div class="grid stats" id="health-stats"></div>
+      <div class="card">
+        <h3 class="card-title">Data freshness by source</h3>
+        <div id="freshness"></div>
+      </div>
+      <div class="card">
+        <h3 class="card-title">Recent runs</h3>
+        <div class="runs" id="runs" role="list"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+      <p><strong>Informational only. Not investment advice.</strong> Outlooks are generated automatically by an AI model from the data shown, can be wrong, and are never certain. Confidence reflects the model's calibrated uncertainty, not a guarantee.</p>
+      <p>Market data via Yahoo Finance (unofficial), U.S. Treasury, EIA and FRED. This product uses the FRED® API but is not endorsed or certified by the Federal Reserve Bank of St. Louis. Crypto data provided by <a href="https://www.coingecko.com" rel="noopener">CoinGecko</a>. Headlines belong to their publishers and link to the original articles.</p>
+      <p class="muted" id="footer-build"></p>
+    </div>
+  </footer>
+
+  <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
+  <script src="app.js" defer></script>
+</body>
+</html>

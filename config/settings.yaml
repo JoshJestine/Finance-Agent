@@ -77,9 +77,10 @@ rss_feeds:
   - {key: marketwatch, name: "MarketWatch", url: "https://feeds.content.dowjones.io/public/rss/mw_topstories", tier: 2}
 
 # Headlines containing these words count as market-moving for the materiality gate.
-headline_keywords: [fed, fomc, powell, rate cut, rate hike, inflation, cpi, pce, payrolls, jobs report,
-                    unemployment, gdp, recession, tariff, treasury, yields, selloff, sell-off, rally,
-                    plunge, surge, default, shutdown, earnings]
+# Kept to macro/market-wide terms: each new match can trigger a model call.
+headline_keywords: [fed, fomc, powell, rate cut, rate hike, rate cuts, rate hikes, inflation, cpi, pce,
+                    payrolls, jobs report, unemployment, gdp, recession, tariff, tariffs, treasury yields,
+                    selloff, sell-off, crash, default, shutdown, opec]
 
 # Source registry: shown on the dashboard. `public_display: false` hides a source's values
 # from the published site (the agent can still use them for analysis).
@@ -102,7 +103,7 @@ sources:
   fred:
     name: "FRED, Federal Reserve Bank of St. Louis"
     url: "https://fred.stlouisfed.org"
-    license: "This product uses the FREDÂ® API but is not endorsed or certified by the Federal Reserve Bank of St. Louis. Series used (DGS2/DGS10/DGS30) are public domain."
+    license: "This product uses the FRED® API but is not endorsed or certified by the Federal Reserve Bank of St. Louis. Series used (DGS2/DGS10/DGS30) are public domain."
     public_display: true
   eia:
     name: "U.S. Energy Information Administration"
