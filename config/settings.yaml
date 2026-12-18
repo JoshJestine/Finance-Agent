@@ -53,7 +53,7 @@ instruments:
   - {symbol: "XLRE",     key: xlre,  name: "Real Estate",    group: sector,    trades: equity, stooq: "xlre.us"}
   - {symbol: "XLC",      key: xlc,   name: "Communication Services", group: sector, trades: equity, stooq: "xlc.us"}
   - {symbol: "^VIX",     key: vix,   name: "VIX",            group: volatility, trades: equity}
-  - {symbol: "2YY=F",    key: us2y,  name: "US 2Y yield",    group: rates,     trades: 24h, unit: yield}
+  - {symbol: "^FVX",     key: us5y,  name: "US 5Y yield",    group: rates,     trades: equity, unit: yield}
   - {symbol: "^TNX",     key: us10y, name: "US 10Y yield",   group: rates,     trades: equity, unit: yield}
   - {symbol: "^TYX",     key: us30y, name: "US 30Y yield",   group: rates,     trades: equity, unit: yield}
   - {symbol: "ES=F",     key: es,    name: "S&P 500 futures", group: futures,  trades: 24h}
@@ -70,7 +70,7 @@ instruments:
 rss_feeds:
   - {key: fed,   name: "Federal Reserve",  url: "https://www.federalreserve.gov/feeds/press_all.xml", tier: 1}
   - {key: bls,   name: "U.S. BLS",         url: "https://www.bls.gov/feed/bls_latest.rss", tier: 1}
-  - {key: yahoo_news, name: "Yahoo Finance", url: "https://finance.yahoo.com/news/rssindex", tier: 2}
+  - {key: yahoo_news, name: "Yahoo Finance", url: "https://feeds.finance.yahoo.com/rss/2.0/headline?s=%5EGSPC&region=US&lang=en-US", tier: 2}
   - {key: cnbc,  name: "CNBC",             url: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114", tier: 2}
   - {key: cnbc_econ, name: "CNBC Economy", url: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=20910258", tier: 2}
   - {key: marketwatch, name: "MarketWatch", url: "https://feeds.content.dowjones.io/public/rss/mw_topstories", tier: 2}
@@ -101,7 +101,7 @@ sources:
   fred:
     name: "FRED, Federal Reserve Bank of St. Louis"
     url: "https://fred.stlouisfed.org"
-    license: "This product uses the FRED® API but is not endorsed or certified by the Federal Reserve Bank of St. Louis. Series used (DGS2/DGS10/DGS30) are public domain."
+    license: "This product uses the FREDÂ® API but is not endorsed or certified by the Federal Reserve Bank of St. Louis. Series used (DGS2/DGS10/DGS30) are public domain."
     public_display: true
   eia:
     name: "U.S. Energy Information Administration"

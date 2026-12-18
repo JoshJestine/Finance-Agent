@@ -79,8 +79,10 @@ def setup_logging(level: str | None = None) -> None:
     handler.addFilter(RedactingFilter())
     root.addHandler(handler)
     root.setLevel(level or os.environ.get("LOG_LEVEL", "INFO"))
-    for noisy in ("httpx", "httpcore", "yfinance", "peewee", "urllib3"):
+    for noisy in ("httpx", "httpcore", "peewee", "urllib3"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
+    # yfinance logs per-symbol failures at ERROR; they are captured in source health instead.
+    logging.getLogger("yfinance").setLevel(logging.CRITICAL)
 
 
 def log(logger: logging.Logger, level: int, msg: str, **fields) -> None:

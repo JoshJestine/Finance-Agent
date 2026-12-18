@@ -4,8 +4,8 @@
 #   Fed  https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
 # Times are US/Eastern. FOMC 14:00 is the Fed's customary statement time (the calendar page
 # does not state it), and 2027 FOMC dates are tentative until confirmed at the preceding meeting.
-# Refresh this file roughly each quarter; when FRED_API_KEY is set the agent also merges
-# upcoming release dates from the FRED releases API automatically.
+# Refresh this file roughly each quarter. The health panel flags the calendar as "degraded"
+# once fewer than 30 days of events remain.
 events:
   - {date: "2026-12-23", time: "08:30", name: "GDP Q3 2026 (Third Estimate)", category: growth, importance: medium, source: bea, url: "https://www.bea.gov/news/schedule"}
   - {date: "2026-12-23", time: "08:30", name: "Personal Income & Outlays / PCE (Nov)", category: inflation, importance: high, source: bea, url: "https://www.bea.gov/news/schedule"}
