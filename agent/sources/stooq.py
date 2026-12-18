@@ -48,6 +48,10 @@ def fetch(symbol_map: dict[str, str], client: httpx.Client, api_key: str | None 
         except httpx.HTTPError as exc:
             errors.append(f"{ssym}: {type(exc).__name__}")
     if not daily:
+        if not api_key and errors and all("non-CSV" in e for e in errors):
+            # Stooq now asks for an API key; without one this fallback is simply unavailable.
+            return SourceResult(key="stooq", status="disabled",
+                                detail="Stooq requires an API key (STOOQ_API_KEY not set)")
         raise SourceError("; ".join(errors) or "no symbols requested")
     as_of = max(s.index[-1] for s in daily.values()).date().isoformat()
     return SourceResult(key="stooq", status="ok" if not errors else "degraded",

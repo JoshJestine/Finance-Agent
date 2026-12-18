@@ -51,13 +51,23 @@ def fetch(symbols: list[str], downloader: Downloader | None = None) -> SourceRes
     dl = downloader or _default_downloader
     common = dict(tickers=symbols, group_by="ticker", auto_adjust=False, progress=False, threads=True)
 
-    daily_df = dl(period="14mo", interval="1d", **common)
     daily: dict[str, pd.Series] = {}
-    for sym in symbols:
-        s = extract_field(daily_df, sym)
-        if not s.empty:
-            s.index = pd.to_datetime(s.index).tz_localize(None) if getattr(s.index, "tz", None) else pd.to_datetime(s.index)
-            daily[sym] = s
+
+    def collect(frame: pd.DataFrame, syms: list[str]) -> None:
+        for sym in syms:
+            s = extract_field(frame, sym)
+            if not s.empty:
+                s.index = pd.to_datetime(s.index).tz_localize(None) if getattr(s.index, "tz", None) else pd.to_datetime(s.index)
+                daily[sym] = s
+
+    collect(dl(period="14mo", interval="1d", **common), symbols)
+    # Yahoo's batch endpoint occasionally drops a symbol; retry just those once.
+    retry = [s for s in symbols if s not in daily]
+    if retry and daily:
+        try:
+            collect(dl(period="14mo", interval="1d", **{**common, "tickers": retry}), retry)
+        except Exception:  # noqa: BLE001 - fall through to the Stooq fallback
+            pass
 
     last: dict[str, dict] = {}
     try:

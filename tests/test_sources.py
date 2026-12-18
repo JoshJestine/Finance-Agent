@@ -55,6 +55,27 @@ def test_yahoo_partial_is_degraded():
     assert r.status == "degraded" and r.data["missing"] == ["SPY"]
 
 
+def test_yahoo_retries_dropped_symbols_once():
+    calls = []
+
+    def dl(**kw):
+        calls.append(list(kw["tickers"]))
+        if kw["interval"] != "1d":
+            return pd.DataFrame()
+        syms = [s for s in kw["tickers"] if s != "XLV"] if len(calls) == 1 else kw["tickers"]
+        return make_daily(syms)
+    r = yahoo.fetch(["^GSPC", "XLV"], downloader=dl)
+    assert "XLV" in r.data["daily"] and calls[1] == ["XLV"]
+
+
+@respx.mock
+def test_stooq_without_key_is_disabled_not_failed():
+    respx.get(stooq.URL).mock(return_value=httpx.Response(200, text="<html>Get your apikey</html>"))
+    with make_client() as c:
+        r = run_source("stooq", lambda: stooq.fetch({"XLV": "xlv.us"}, c))
+    assert r.status == "disabled" and "API key" in r.detail
+
+
 def test_yahoo_empty_raises_and_is_isolated():
     r = run_source("yahoo", lambda: yahoo.fetch(["^GSPC"], downloader=lambda **k: pd.DataFrame()))
     assert r.status == "failed" and "no data" in r.error
