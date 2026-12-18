@@ -1,0 +1,52 @@
+# US economic calendar, compiled from official schedules (verified 2026-12-18):
+#   BLS  https://www.bls.gov/schedule/news_release/  (CPI, Employment Situation, PPI, JOLTS)
+#   BEA  https://www.bea.gov/news/schedule/next-year (GDP, Personal Income & Outlays / PCE)
+#   Fed  https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm
+# Times are US/Eastern. FOMC 14:00 is the Fed's customary statement time (the calendar page
+# does not state it), and 2027 FOMC dates are tentative until confirmed at the preceding meeting.
+# Refresh this file roughly each quarter; when FRED_API_KEY is set the agent also merges
+# upcoming release dates from the FRED releases API automatically.
+events:
+  - {date: "2026-12-23", time: "08:30", name: "GDP Q3 2026 (Third Estimate)", category: growth, importance: medium, source: bea, url: "https://www.bea.gov/news/schedule"}
+  - {date: "2026-12-23", time: "08:30", name: "Personal Income & Outlays / PCE (Nov)", category: inflation, importance: high, source: bea, url: "https://www.bea.gov/news/schedule"}
+  - {date: "2027-01-05", time: "10:00", name: "JOLTS (Nov)", category: labor, importance: medium, source: bls, url: "https://www.bls.gov/schedule/news_release/jolts.htm"}
+  - {date: "2027-01-08", time: "08:30", name: "Employment Situation (Dec)", category: labor, importance: high, source: bls, url: "https://www.bls.gov/schedule/news_release/empsit.htm"}
+  - {date: "2027-01-13", time: "08:30", name: "CPI (Dec)", category: inflation, importance: high, source: bls, url: "https://www.bls.gov/schedule/news_release/cpi.htm"}
+  - {date: "2027-01-14", time: "08:30", name: "PPI (Dec)", category: inflation, importance: medium, source: bls, url: "https://www.bls.gov/schedule/news_release/ppi.htm"}
+  - {date: "2027-01-27", time: "14:00", name: "FOMC Decision (Jan 26-27)", category: fed, importance: high, source: fed, url: "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"}
+  - {date: "2027-01-28", time: "08:30", name: "GDP Q4 2026 (Advance)", category: growth, importance: high, source: bea, url: "https://www.bea.gov/news/schedule/next-year"}
+  - {date: "2027-01-28", time: "08:30", name: "Personal Income & Outlays / PCE (Dec)", category: inflation, importance: high, source: bea, url: "https://www.bea.gov/news/schedule/next-year"}
+  - {date: "2027-02-02", time: "10:00", name: "JOLTS (Dec)", category: labor, importance: medium, source: bls, url: "https://www.bls.gov/schedule/news_release/jolts.htm"}
+  - {date: "2027-02-05", time: "08:30", name: "Employment Situation (Jan)", category: labor, importance: high, source: bls, url: "https://www.bls.gov/schedule/news_release/empsit.htm"}
+  - {date: "2027-02-11", time: "08:30", name: "CPI (Jan)", category: inflation, importance: high, source: bls, url: "https://www.bls.gov/schedule/news_release/cpi.htm"}
+  - {date: "2027-02-12", time: "08:30", name: "PPI (Jan)", category: inflation, importance: medium, source: bls, url: "https://www.bls.gov/schedule/news_release/ppi.htm"}
+  - {date: "2027-02-25", time: "08:30", name: "GDP Q4 2026 (Second Estimate)", category: growth, importance: medium, source: bea, url: "https://www.bea.gov/news/schedule/next-year"}
+  - {date: "2027-02-25", time: "08:30", name: "Personal Income & Outlays / PCE (Jan)", category: inflation, importance: high, source: bea, url: "https://www.bea.gov/news/schedule/next-year"}
+  - {date: "2027-03-05", time: "08:30", name: "Employment Situation (Feb)", category: labor, importance: high, source: bls, url: "https://www.bls.gov/schedule/news_release/empsit.htm"}
+  - {date: "2027-03-09", time: "10:00", name: "JOLTS (Jan)", category: labor, importance: medium, source: bls, url: "https://www.bls.gov/schedule/news_release/jolts.htm"}
+  - {date: "2027-03-10", time: "08:30", name: "CPI (Feb)", category: inflation, importance: high, source: bls, url: "https://www.bls.gov/schedule/news_release/cpi.htm"}
+  - {date: "2027-03-12", time: "08:30", name: "PPI (Feb)", category: inflation, importance: medium, source: bls, url: "https://www.bls.gov/schedule/news_release/ppi.htm"}
+  - {date: "2027-03-17", time: "14:00", name: "FOMC Decision + SEP (Mar 16-17)", category: fed, importance: high, source: fed, url: "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"}
+  - {date: "2027-03-30", time: "10:00", name: "JOLTS (Feb)", category: labor, importance: medium, source: bls, url: "https://www.bls.gov/schedule/news_release/jolts.htm"}
+  - {date: "2027-03-31", time: "08:30", name: "GDP Q4 2026 (Third Estimate)", category: growth, importance: medium, source: bea, url: "https://www.bea.gov/news/schedule/next-year"}
+  - {date: "2027-03-31", time: "08:30", name: "Personal Income & Outlays / PCE (Feb)", category: inflation, importance: high, source: bea, url: "https://www.bea.gov/news/schedule/next-year"}
+  - {date: "2027-04-02", time: "08:30", name: "Employment Situation (Mar)", category: labor, importance: high, source: bls, url: "https://www.bls.gov/schedule/news_release/empsit.htm"}
+  - {date: "2027-04-13", time: "08:30", name: "CPI (Mar)", category: inflation, importance: high, source: bls, url: "https://www.bls.gov/schedule/news_release/cpi.htm"}
+  - {date: "2027-04-14", time: "08:30", name: "PPI (Mar)", category: inflation, importance: medium, source: bls, url: "https://www.bls.gov/schedule/news_release/ppi.htm"}
+  - {date: "2027-04-28", time: "14:00", name: "FOMC Decision (Apr 27-28)", category: fed, importance: high, source: fed, url: "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"}
+  - {date: "2027-04-29", time: "08:30", name: "GDP Q1 2027 (Advance)", category: growth, importance: high, source: bea, url: "https://www.bea.gov/news/schedule/next-year"}
+  - {date: "2027-04-29", time: "08:30", name: "Personal Income & Outlays / PCE (Mar)", category: inflation, importance: high, source: bea, url: "https://www.bea.gov/news/schedule/next-year"}
+  - {date: "2027-05-04", time: "10:00", name: "JOLTS (Mar)", category: labor, importance: medium, source: bls, url: "https://www.bls.gov/schedule/news_release/jolts.htm"}
+  - {date: "2027-05-07", time: "08:30", name: "Employment Situation (Apr)", category: labor, importance: high, source: bls, url: "https://www.bls.gov/schedule/news_release/empsit.htm"}
+  - {date: "2027-05-12", time: "08:30", name: "CPI (Apr)", category: inflation, importance: high, source: bls, url: "https://www.bls.gov/schedule/news_release/cpi.htm"}
+  - {date: "2027-05-13", time: "08:30", name: "PPI (Apr)", category: inflation, importance: medium, source: bls, url: "https://www.bls.gov/schedule/news_release/ppi.htm"}
+  - {date: "2027-05-27", time: "08:30", name: "GDP Q1 2027 (Second Estimate)", category: growth, importance: medium, source: bea, url: "https://www.bea.gov/news/schedule/next-year"}
+  - {date: "2027-05-27", time: "08:30", name: "Personal Income & Outlays / PCE (Apr)", category: inflation, importance: high, source: bea, url: "https://www.bea.gov/news/schedule/next-year"}
+  - {date: "2027-06-02", time: "10:00", name: "JOLTS (Apr)", category: labor, importance: medium, source: bls, url: "https://www.bls.gov/schedule/news_release/jolts.htm"}
+  - {date: "2027-06-04", time: "08:30", name: "Employment Situation (May)", category: labor, importance: high, source: bls, url: "https://www.bls.gov/schedule/news_release/empsit.htm"}
+  - {date: "2027-06-09", time: "14:00", name: "FOMC Decision + SEP (Jun 8-9)", category: fed, importance: high, source: fed, url: "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"}
+  - {date: "2027-06-10", time: "08:30", name: "CPI (May)", category: inflation, importance: high, source: bls, url: "https://www.bls.gov/schedule/news_release/cpi.htm"}
+  - {date: "2027-06-11", time: "08:30", name: "PPI (May)", category: inflation, importance: medium, source: bls, url: "https://www.bls.gov/schedule/news_release/ppi.htm"}
+  - {date: "2027-06-25", time: "08:30", name: "GDP Q1 2027 (Third Estimate)", category: growth, importance: medium, source: bea, url: "https://www.bea.gov/news/schedule/next-year"}
+  - {date: "2027-06-25", time: "08:30", name: "Personal Income & Outlays / PCE (May)", category: inflation, importance: high, source: bea, url: "https://www.bea.gov/news/schedule/next-year"}
+  - {date: "2027-06-29", time: "10:00", name: "JOLTS (May)", category: labor, importance: medium, source: bls, url: "https://www.bls.gov/schedule/news_release/jolts.htm"}

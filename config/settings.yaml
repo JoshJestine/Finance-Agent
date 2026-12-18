@@ -1,0 +1,130 @@
+# Market Outlook Agent configuration.
+# Secrets never live here: they come from environment variables / GitHub Actions secrets.
+
+timezone: America/New_York
+slot_minutes: 15
+
+freshness:
+  stale_after_minutes: 45      # dashboard labels data "stale" past this age
+  alert_after_minutes: 120     # dashboard shows a red "agent not running" banner
+
+llm:
+  default_model: haiku         # Claude Code model alias; override with the CLAUDE_MODEL env var
+  timeout_seconds: 120
+  max_age_minutes_open: 120    # refresh the outlook at least this often while markets are open...
+  max_age_minutes_closed: 360  # ...and this often while they are closed, even if nothing changed
+  cooldown_base_minutes: 30    # first back-off after a usage/rate-limit error (doubles each time)
+  cooldown_max_minutes: 720
+
+gate:                          # bucket sizes for the "has anything materially changed?" fingerprint
+  index_return_pct: 0.25
+  vix_points: 1.0
+  yield_bp: 5
+  macro_pct: 0.5
+
+scoring:
+  benchmark: SPY
+  neutral_band_pct: 0.25
+  official_cutoff_et: "09:30"  # the last outlook before this time is the day's official call
+
+retention:
+  outlook_history_days: 365
+  health_runs: 50
+  sparkline_points: 30
+
+# Each instrument: Yahoo symbol, display name, dashboard group, optional Stooq fallback symbol.
+# `trades` tells the agent which clock the instrument follows (equity = NYSE hours; 24h = futures/FX/crypto).
+instruments:
+  - {symbol: "^GSPC",    key: spx,   name: "S&P 500",        group: index,     trades: equity, stooq: "^spx"}
+  - {symbol: "^IXIC",    key: ndx,   name: "Nasdaq Composite", group: index,   trades: equity, stooq: "^ndq"}
+  - {symbol: "^DJI",     key: dji,   name: "Dow Jones",      group: index,     trades: equity, stooq: "^dji"}
+  - {symbol: "^RUT",     key: rut,   name: "Russell 2000",   group: index,     trades: equity}
+  - {symbol: "SPY",      key: spy,   name: "SPDR S&P 500 ETF", group: breadth, trades: equity, stooq: "spy.us"}
+  - {symbol: "RSP",      key: rsp,   name: "Equal-Weight S&P 500 ETF", group: breadth, trades: equity, stooq: "rsp.us"}
+  - {symbol: "XLK",      key: xlk,   name: "Technology",     group: sector,    trades: equity, stooq: "xlk.us"}
+  - {symbol: "XLF",      key: xlf,   name: "Financials",     group: sector,    trades: equity, stooq: "xlf.us"}
+  - {symbol: "XLV",      key: xlv,   name: "Health Care",    group: sector,    trades: equity, stooq: "xlv.us"}
+  - {symbol: "XLY",      key: xly,   name: "Consumer Discretionary", group: sector, trades: equity, stooq: "xly.us"}
+  - {symbol: "XLP",      key: xlp,   name: "Consumer Staples", group: sector,  trades: equity, stooq: "xlp.us"}
+  - {symbol: "XLE",      key: xle,   name: "Energy",         group: sector,    trades: equity, stooq: "xle.us"}
+  - {symbol: "XLI",      key: xli,   name: "Industrials",    group: sector,    trades: equity, stooq: "xli.us"}
+  - {symbol: "XLB",      key: xlb,   name: "Materials",      group: sector,    trades: equity, stooq: "xlb.us"}
+  - {symbol: "XLU",      key: xlu,   name: "Utilities",      group: sector,    trades: equity, stooq: "xlu.us"}
+  - {symbol: "XLRE",     key: xlre,  name: "Real Estate",    group: sector,    trades: equity, stooq: "xlre.us"}
+  - {symbol: "XLC",      key: xlc,   name: "Communication Services", group: sector, trades: equity, stooq: "xlc.us"}
+  - {symbol: "^VIX",     key: vix,   name: "VIX",            group: volatility, trades: equity}
+  - {symbol: "2YY=F",    key: us2y,  name: "US 2Y yield",    group: rates,     trades: 24h, unit: yield}
+  - {symbol: "^TNX",     key: us10y, name: "US 10Y yield",   group: rates,     trades: equity, unit: yield}
+  - {symbol: "^TYX",     key: us30y, name: "US 30Y yield",   group: rates,     trades: equity, unit: yield}
+  - {symbol: "ES=F",     key: es,    name: "S&P 500 futures", group: futures,  trades: 24h}
+  - {symbol: "NQ=F",     key: nq,    name: "Nasdaq 100 futures", group: futures, trades: 24h}
+  - {symbol: "YM=F",     key: ym,    name: "Dow futures",    group: futures,   trades: 24h}
+  - {symbol: "RTY=F",    key: rty,   name: "Russell 2000 futures", group: futures, trades: 24h}
+  - {symbol: "CL=F",     key: wti,   name: "WTI crude",      group: commodities, trades: 24h}
+  - {symbol: "GC=F",     key: gold,  name: "Gold",           group: commodities, trades: 24h}
+  - {symbol: "DX-Y.NYB", key: dxy,   name: "US Dollar Index", group: fx,       trades: 24h}
+  - {symbol: "BTC-USD",  key: btc,   name: "Bitcoin",        group: crypto,    trades: 24h}
+  - {symbol: "ETH-USD",  key: eth,   name: "Ether",          group: crypto,    trades: 24h}
+
+# News feeds: headline + link only is ever displayed. tier 1 = official/primary releases.
+rss_feeds:
+  - {key: fed,   name: "Federal Reserve",  url: "https://www.federalreserve.gov/feeds/press_all.xml", tier: 1}
+  - {key: bls,   name: "U.S. BLS",         url: "https://www.bls.gov/feed/bls_latest.rss", tier: 1}
+  - {key: yahoo_news, name: "Yahoo Finance", url: "https://finance.yahoo.com/news/rssindex", tier: 2}
+  - {key: cnbc,  name: "CNBC",             url: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114", tier: 2}
+  - {key: cnbc_econ, name: "CNBC Economy", url: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=20910258", tier: 2}
+  - {key: marketwatch, name: "MarketWatch", url: "https://feeds.content.dowjones.io/public/rss/mw_topstories", tier: 2}
+
+# Headlines containing these words count as market-moving for the materiality gate.
+headline_keywords: [fed, fomc, powell, rate cut, rate hike, inflation, cpi, pce, payrolls, jobs report,
+                    unemployment, gdp, recession, tariff, treasury, yields, selloff, sell-off, rally,
+                    plunge, surge, default, shutdown, earnings]
+
+# Source registry: shown on the dashboard. `public_display: false` hides a source's values
+# from the published site (the agent can still use them for analysis).
+sources:
+  yahoo:
+    name: "Yahoo Finance (via yfinance)"
+    url: "https://finance.yahoo.com"
+    license: "Unofficial access. Yahoo's terms restrict automated collection and public display; the owner of this site accepts that risk. Personal/informational use."
+    public_display: true
+  stooq:
+    name: "Stooq"
+    url: "https://stooq.com"
+    license: "Fallback for daily closes. Terms unverified; treat as personal use."
+    public_display: true
+  treasury:
+    name: "U.S. Treasury daily par yield curve"
+    url: "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve"
+    license: "U.S. government work (public domain). Daily, published around 6pm ET."
+    public_display: true
+  fred:
+    name: "FRED, Federal Reserve Bank of St. Louis"
+    url: "https://fred.stlouisfed.org"
+    license: "This product uses the FRED® API but is not endorsed or certified by the Federal Reserve Bank of St. Louis. Series used (DGS2/DGS10/DGS30) are public domain."
+    public_display: true
+  eia:
+    name: "U.S. Energy Information Administration"
+    url: "https://www.eia.gov/dnav/pet/hist/RWTCD.htm"
+    license: "U.S. government data, EIA API terms of service. Daily WTI spot price."
+    public_display: true
+  coingecko:
+    name: "CoinGecko"
+    url: "https://www.coingecko.com"
+    license: "Data provided by CoinGecko (attribution required)."
+    public_display: true
+  news:
+    name: "News RSS feeds"
+    url: ""
+    license: "Headlines, source, time and link only; full articles are never reproduced. Copyright belongs to each publisher."
+    public_display: true
+  calendar:
+    name: "Economic calendar (Fed, BLS, BEA schedules)"
+    url: "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
+    license: "Compiled from official U.S. government release schedules (public domain)."
+    public_display: true
+  indicators:
+    name: "Agent-computed indicators"
+    url: ""
+    license: "Derived by this agent from the sources above."
+    public_display: true

@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+.env
+.env.*
+*.token
+# Local agent output (production data lives on the `data` branch)
+/data/
+/_site/
+.DS_Store
+.vscode/
