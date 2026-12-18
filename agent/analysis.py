@@ -34,12 +34,13 @@ def generate(snapshot: dict, reg: FactRegistry, previous: dict | None, env: Env,
     horizon = horizon_for(snapshot["session"]["state"])
     schema = json_schema()
     feedback: list[str] | None = None
-    total_in = total_out = 0
+    total_in = total_out = total_ms = 0
     for attempt in (1, 2):
         prompt = build_user_prompt(snapshot, reg.facts, previous, horizon, feedback)
         res = caller(prompt, SYSTEM_PROMPT, schema, env, settings)
         total_in += res.meta.get("input_tokens", 0)
         total_out += res.meta.get("output_tokens", 0)
+        total_ms += res.meta.get("duration_ms") or 0
         try:
             outlook = Outlook.model_validate(res.data)
         except ValidationError as exc:
@@ -49,7 +50,7 @@ def generate(snapshot: dict, reg: FactRegistry, previous: dict | None, env: Env,
             feedback = citations.validate(outlook, reg)
             if not feedback:
                 meta = {**res.meta, "attempts": attempt, "input_tokens": total_in, "output_tokens": total_out,
-                        "citation_repairs": len(repairs)}
+                        "duration_ms": total_ms or None, "citation_repairs": len(repairs)}
                 return AnalysisResult(outlook, citations.resolve(outlook, reg, settings), meta)
         log(logger, logging.WARNING, "outlook failed validation", attempt=attempt, problems=feedback[:5])
     raise LLMError("invalid", "outlook failed validation twice: " + "; ".join(feedback[:3]))

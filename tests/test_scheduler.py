@@ -58,6 +58,12 @@ def test_first_run_publishes_everything(settings, env, fake_ingest, tmp_path):
     latest = run_mod.Store(tmp_path).read("latest.json")
     assert latest["drivers"][0]["citations"][0]["url"]
     assert latest["model_status"]["available"] is True
+    gen = latest["generation"]
+    assert gen["model"] == "claude-haiku-5-5" and gen["attempts"] == 1
+    assert gen["facts_available"] >= gen["facts_cited"] >= 3
+    assert sum(gen["driver_directions"].values()) == len(latest["drivers"])
+    assert gen["official"]["session_date"] and gen["official"]["benchmark"] == "SPY"
+    assert gen["trigger"] == "no current outlook" and gen["previous"] is None
 
 
 def test_same_slot_is_skipped(settings, env, fake_ingest):
@@ -76,6 +82,9 @@ def test_unchanged_data_skips_model(settings, env, fake_ingest):
         return model_caller()(*a)
     rec = run_mod.run(NOW + timedelta(minutes=15), settings=settings, env=env, llm_caller=counting)
     assert rec["llm"]["called"] is False and rec["llm"]["reason"] == "no material change" and not calls
+    latest = run_mod.Store(env.data_dir).read("latest.json")
+    assert latest["last_checked_at"] > latest["generated_at"]
+    assert latest["last_check_reason"] == "no material change"
 
 
 def test_rate_limit_keeps_last_outlook_and_cools_down(settings, env, fake_ingest, tmp_path):

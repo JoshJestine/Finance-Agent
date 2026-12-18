@@ -86,6 +86,7 @@
     renderBanner(d);
     renderHero(d.latest, d.health);
     renderNarrative(d.latest, d.snapshot);
+    renderModel(d.latest, d.health, d.accuracy);
     renderMarkets(d.snapshot);
     renderTrack(d.history, d.accuracy);
     renderSources(d.latest, d.health);
@@ -108,7 +109,7 @@
     if (age > alertAfter) {
       showBanner("crit", "!", `The agent hasn't run for ${rel(agent.last_run_at).replace(" ago", "")}. Everything below may be out of date; the scheduler may be delayed or paused.`);
     } else if (age > staleAfter) {
-      showBanner("warn", "!", `Data is stale: the last update was ${rel(agent.last_run_at)}. Scheduled runs on the free tier are sometimes delayed.`);
+      showBanner("warn", "!", `Data is stale: the last update was ${rel(agent.last_run_at)}. The free GitHub scheduler is sometimes delayed; it should catch up shortly.`);
     } else if (snapshot && snapshot.stale) {
       showBanner("warn", "!", "Market data sources failed on the latest run; showing the previous snapshot.");
     } else {
@@ -138,10 +139,12 @@
     requestAnimationFrame(() => { meter.querySelector(".meter-fill").style.width = c + "%"; });
     clear($("confidence-label")).append(
       `${c}% confidence `,
-      h("span", { class: "muted", text: c < 55 ? "· close to a coin flip" : c < 70 ? "· a modest lean" : "· a firmer lean, still uncertain" }));
+      h("span", { class: "muted", text: "· " + confBand(c).label.toLowerCase() }));
     $("confidence").hidden = false;
     const placeholder = latest.is_placeholder ? " · placeholder (no AI model)" : "";
-    $("hero-meta").textContent = `Outlook generated ${rel(latest.generated_at)} (${et(latest.generated_at)})${placeholder}`;
+    const checked = latest.last_checked_at && minutesAgo(latest.last_checked_at) < minutesAgo(latest.generated_at) - 1
+      ? ` · re-checked ${rel(latest.last_checked_at)}${latest.last_check_reason === "no material change" ? ", no material change" : ""}` : "";
+    $("hero-meta").textContent = `Outlook generated ${rel(latest.generated_at)} (${et(latest.generated_at)})${checked}${placeholder}`;
 
     const note = $("model-note");
     const ms = latest.model_status || {};
@@ -155,6 +158,136 @@
       note.textContent = `This outlook is ${rel(latest.generated_at).replace(" ago", "")} old; treat it as stale.`;
       note.hidden = false;
     } else note.hidden = true;
+  }
+
+  // ---------- the model ----------
+  const BANDS = [
+    { lo: 0, hi: 59, label: "Close to a coin flip", meaning: "The evidence is mixed; this call is barely better than guessing." },
+    { lo: 60, hi: 69, label: "A modest lean", meaning: "More signals point one way than the other, but a miss would not be surprising." },
+    { lo: 70, hi: 79, label: "A firmer lean", meaning: "Most signals agree. Markets still often move against signals like these." },
+    { lo: 80, hi: 100, label: "A strong lean", meaning: "Signals line up clearly. Still a probability, never a certainty." },
+  ];
+  const confBand = (c) => BANDS.find((b) => c >= b.lo && c <= b.hi) || BANDS[0];
+  const modelName = (id) => {
+    if (!id) return "AI model";
+    if (id === "fake-rule-based") return "Rule-based placeholder";
+    const m = /^claude-([a-z]+)-(\d+)-(\d+)/.exec(id);
+    return m ? `Claude ${cap(m[1])} ${m[2]}.${m[3]}` : id;
+  };
+  const fmtK = (n) => (n == null ? "—" : n >= 1000 ? `${nf(1).format(n / 1000)}k` : String(n));
+  const sessionDay = (d) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" }).format(parse(d));
+  function triggerLabel(reason) {
+    const r = reason || "";
+    if (r.startsWith("material change")) {
+      const NAMES = { spx: "S&P 500 move", ndx: "Nasdaq move", es: "S&P futures move", vix: "VIX level", us10y: "10-year yield",
+        dxy: "dollar", wti: "oil", session: "market session", catalysts: "a major release is near" };
+      const parts = r.slice(15).replace(/^:\s*/, "").split("; ").map((p) => {
+        const k = p.split(":")[0].trim();
+        return NAMES[k] || (/headline/.test(p) ? "breaking market news" : p);
+      });
+      return ["Market moved", `New data crossed a threshold: ${parts.join(", ")}.`];
+    }
+    if (r.startsWith("outlook older")) return ["Scheduled refresh", `The previous outlook reached its maximum age (${r.replace("outlook older than ", "")}).`];
+    if (r === "no current outlook") return ["First outlook", "There was no outlook yet."];
+    if (r === "forced") return ["Manual run", "An operator requested a fresh outlook."];
+    return [r ? cap(r) : "—", ""];
+  }
+
+  function renderModel(latest, health, acc) {
+    const L = latest || {};
+    const has = !!L.outlook;
+    $("model").hidden = !has;
+    if (!has) return;
+    const runs = (health && health.runs) || [];
+    // Older outlooks predate the "generation" block: recover what we can from the run log.
+    const runRec = runs.find((r) => r.started_at === L.generated_at && r.llm && r.llm.called) || {};
+    const llm = runRec.llm || {};
+    const g = L.generation || {};
+    const attempts = g.attempts ?? llm.attempts;
+    const tokIn = g.input_tokens ?? llm.input_tokens, tokOut = g.output_tokens ?? llm.output_tokens;
+    const trigger = g.trigger || llm.reason;
+    const facts = L.facts || [];
+    const factSources = new Set(facts.map((f) => f.source).filter((x) => x && x !== "indicators"));
+    const allCites = [...(L.summary_citations || []), ...["drivers", "risks", "catalysts"].flatMap((k) => (L[k] || []).flatMap((x) => x.citations || []))];
+    const cited = g.facts_cited ?? new Set(allCites.map((c) => c.id)).size;
+
+    // balance of evidence (count of drivers by direction; text carries every number)
+    const dirs = g.driver_directions || (L.drivers || []).reduce((a, d) => ((a[d.direction] = (a[d.direction] || 0) + 1), a), {});
+    const total = (dirs.bullish || 0) + (dirs.neutral || 0) + (dirs.bearish || 0);
+    const bal = clear($("balance"));
+    if (total) {
+      const bar = h("div", { class: "balance", role: "img", "aria-label": `${dirs.bullish || 0} bullish, ${dirs.neutral || 0} mixed, ${dirs.bearish || 0} bearish drivers` });
+      for (const k of ["bullish", "neutral", "bearish"]) if (dirs[k]) bar.append(h("span", { class: `seg ${k}`, style: `flex-grow:${dirs[k]}` }));
+      const up = dirs.bullish || 0, down = dirs.bearish || 0;
+      const lean = up > down ? `${up} of ${total} drivers point higher` : down > up ? `${down} of ${total} drivers point lower` : "Drivers are evenly split";
+      const against = L.outlook === "bullish" ? down : L.outlook === "bearish" ? up : 0;
+      bal.append(bar,
+        h("ul", { class: "legend balance-legend" },
+          ...[["bullish", "Bullish"], ["neutral", "Mixed"], ["bearish", "Bearish"]].map(([k, t]) =>
+            h("li", {}, glyph(k), h("strong", { text: String(dirs[k] || 0) }), " " + t))),
+        h("p", { class: "caption", text: `${lean}${against ? `, while ${against} point${against === 1 ? "s" : ""} the other way` : ""}. ` +
+          `The model weighs how strong each signal is, not just the count, and lands on ${cap(L.outlook)} at ${L.confidence}% confidence.` }));
+    }
+
+    // stat tiles
+    const [trigShort, trigLong] = triggerLabel(trigger);
+    const stats = clear($("model-stats"));
+    const secs = g.duration_ms ? `${nf(1).format(g.duration_ms / 1000)} s` : null;
+    const checkedAt = L.last_checked_at || (health && health.agent && health.agent.last_run_at);
+    const tiles = [
+      ["Model", modelName(g.model || L.model), `via Claude Code${g.effort ? ` · ${g.effort} reasoning effort` : ""}`],
+      ["Facts read", String(facts.length || g.facts_available || "—"), `from ${factSources.size || "—"} data sources · ${cited} cited in this outlook`],
+      ["Model run", secs || (attempts ? `${attempts} attempt${attempts === 1 ? "" : "s"}` : "—"),
+        [secs && attempts ? `${attempts} attempt${attempts === 1 ? "" : "s"}` : null, tokIn ? `${fmtK(tokIn)} tokens in / ${fmtK(tokOut)} out` : null].filter(Boolean).join(" · ") || "Details unavailable for this outlook"],
+      ["Why it ran", trigShort, trigLong],
+      ["Last re-check", checkedAt ? rel(checkedAt) : "—",
+        L.last_check_reason === "no material change" ? "Fresh data showed no material change, so this outlook stands" : "The agent re-checks the data every 15 minutes"],
+    ];
+    for (const [k, v, d] of tiles) stats.append(h("div", { class: "stat" }, h("p", { class: "k", text: k }), h("p", { class: "v sm", text: v }), h("p", { class: "d", text: d })));
+
+    // confidence scale
+    const band = confBand(L.confidence);
+    $("conf-title").textContent = `What ${L.confidence}% confidence means`;
+    const scale = clear($("conf-scale"));
+    scale.append(h("ol", { class: "scale", "aria-label": "Confidence scale" },
+      ...BANDS.map((b) => h("li", { class: b === band ? "on" : null, "aria-current": b === band ? "true" : null },
+        h("span", { class: "r", text: b.lo === 0 ? "<60%" : b.hi === 100 ? `${b.lo}%+` : `${b.lo}–${b.hi}%` }), h("span", { class: "t", text: b.label })))),
+      h("p", { class: "caption", text: `${band.meaning} At ${L.confidence}%, the model expects calls like this to be right about ${Math.round(L.confidence / 10)} times in 10. ` +
+        "The calibration chart under Track record checks whether that holds up." }));
+
+    // grading
+    const off = g.official || {};
+    const pending = ((acc && acc.recent) || []).find((r) => r.hit == null);
+    const target = off.session_date || (pending && pending.session_date);
+    const bench = off.benchmark || (acc && acc.benchmark) || "SPY";
+    const band_ = off.neutral_band_pct ?? (acc && acc.neutral_band_pct) ?? 0.25;
+    const rule = L.outlook === "bullish" ? `closes more than ${band_}% above its previous close`
+      : L.outlook === "bearish" ? `closes more than ${band_}% below its previous close` : `closes within ±${band_}% of its previous close`;
+    const isOfficial = off.is_official ?? (pending && pending.made_at === L.generated_at);
+    const w = (acc && acc.windows && acc.windows.all) || {};
+    const grading = clear($("grading"));
+    grading.append(
+      h("p", { class: "grade-head" }, target ? `${isOfficial ? "Official call" : "Outlook"} for ${sessionDay(target)}: ` : "", glyph(L.outlook), ` ${cap(L.outlook)} at ${L.confidence}%`),
+      h("p", { text: `It counts as a hit if ${bench} ${rule} that day.` }),
+      h("p", { class: "caption", text: isOfficial === false
+        ? "This outlook was made while the market was open, so it is informational. Only the last outlook before the 9:30 ET open is graded."
+        : "The last outlook before the 9:30 ET open is the one graded; it can still update until then." }),
+      h("p", { class: "caption", text: w.n > 0
+        ? `Track record so far: ${fmtNum(w.hit_rate, 0)}% over ${w.n} graded call${w.n === 1 ? "" : "s"}, versus ${fmtNum(w.baseline_bullish_hit_rate, 0)}% for simply saying "bullish" every day.`
+        : "No calls have been graded yet. Results appear after each session closes and are compared with an always-bullish baseline." }));
+
+    // pipeline
+    const src = (health && health.sources) || {};
+    const srcAll = Object.values(src).filter((x) => x.status !== "disabled").length, srcOk = Object.values(src).filter((x) => x.status === "ok").length;
+    const steps = [
+      ["Collect", `Pulls prices, futures, Treasury yields, oil, gold, the dollar, crypto, headlines and the economic calendar${srcAll ? ` (${srcOk} of ${srcAll} active sources responded on the latest run)` : ""}.`],
+      ["Compute", `Turns them into ${facts.length || "numbered"} facts with IDs: daily and 1-month returns, trend vs 20/50/200-day averages, RSI, sector breadth, the VIX percentile and yield-curve spreads.`],
+      ["Decide whether to ask", "Calls the model only when markets move materially, or at least every 2 hours while open and every 6 hours while closed. Otherwise the current outlook stays and usage stays low."],
+      ["Reason", `${modelName(g.model || L.model)} reads the fact sheet and returns a strict JSON outlook: a direction, a confidence from 0 to 100, 3–5 drivers, risks, catalysts and a summary under 100 words.`],
+      ["Verify", `Every percentage or basis-point figure must appear in a cited fact. Output that fails is retried once with the errors; if it still fails, the previous outlook stays up.${attempts ? ` This outlook passed on attempt ${attempts}${g.citation_repairs ? `, with ${g.citation_repairs} citation${g.citation_repairs === 1 ? "" : "s"} matched automatically` : ""}.` : ""}`],
+      ["Grade", `The official call is scored against ${bench} after the close and tracked over time next to an always-bullish baseline.`],
+    ];
+    clear($("pipeline")).append(...steps.map(([t, d]) => h("li", {}, h("strong", { text: t }), h("span", { text: d }))));
   }
 
   // ---------- citations ----------
@@ -528,7 +661,7 @@
       ["Last run", rel(a.last_run_at), `${cap(a.last_status || "unknown")} · ${last.duration_ms != null ? (last.duration_ms / 1000).toFixed(1) + " s" : ""}`, a.last_status],
       ["Model", modelState, coolingUntil ? `Retrying after ${et(coolingUntil)} (${(cd.last_error_kind || "").replace("_", " ")})` : `Alias: ${a.model_alias || "—"}`, null],
       ["Last model call", last.llm && last.llm.called ? "This run" : (latest ? rel(latest.generated_at) : "—"), last.llm ? (last.llm.reason || "") : "", null],
-      ["Schedule", "Every 15 min", "GitHub Actions cron; delays happen under load", null],
+      ["Schedule", "Every 15 min", "GitHub Actions heartbeat, with cron as backup", null],
     ];
     for (const [k, v, d, st] of tiles) {
       stats.append(h("div", { class: "stat" }, h("p", { class: "k", text: k }),

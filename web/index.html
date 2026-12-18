@@ -27,6 +27,7 @@
       <nav aria-label="Sections">
         <ul class="nav-links">
           <li><a href="#outlook">Outlook</a></li>
+          <li><a href="#model">Model</a></li>
           <li><a href="#markets">Markets</a></li>
           <li><a href="#history">Track record</a></li>
           <li><a href="#sources">Sources</a></li>
@@ -61,6 +62,34 @@
       <p class="summary" id="summary"></p>
       <div class="chips" id="summary-cites" aria-label="Sources for the summary"></div>
       <p class="uncertainty" id="uncertainty"></p>
+    </section>
+
+    <section id="model" class="section reveal" aria-labelledby="model-title">
+      <h2 id="model-title" class="section-title">How the model made this call</h2>
+      <p class="section-sub">Python collects the data and computes every number. An AI model then reads that numbered fact sheet, weighs it, and must cite a fact for every claim. Nothing here is typed by a person.</p>
+
+      <div class="card">
+        <h3 class="card-title">Balance of evidence <span class="muted">· the drivers the model named</span></h3>
+        <div id="balance"></div>
+      </div>
+
+      <div class="grid stats" id="model-stats"></div>
+
+      <div class="grid two">
+        <div class="card">
+          <h3 class="card-title" id="conf-title">What the confidence means</h3>
+          <div id="conf-scale"></div>
+        </div>
+        <div class="card">
+          <h3 class="card-title">How this call is graded</h3>
+          <div id="grading"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 class="card-title">From raw data to outlook</h3>
+        <ol class="pipeline" id="pipeline"></ol>
+      </div>
     </section>
 
     <section class="section reveal" aria-labelledby="drivers-title">

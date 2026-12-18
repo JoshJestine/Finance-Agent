@@ -16,7 +16,7 @@ from agent.config import Env, Settings, get_settings
 from agent.ingest import RawData, ingest
 from agent.llm import LLMError
 from agent.logging_setup import log, redact
-from agent.market_clock import session_info, slot_key, utcnow_iso
+from agent.market_clock import session_info, slot_key, target_session_for_prediction, utcnow_iso
 from agent.snapshot import build
 from agent.store import Store, older_than
 
@@ -47,6 +47,38 @@ def _history_entry(result: AnalysisResult, now: datetime, session_state: str) ->
         "generated_at": utcnow_iso(now), "outlook": o.outlook, "confidence": o.confidence,
         "horizon": o.horizon, "summary": o.summary[:400], "model": result.meta.get("model"),
         "session": session_state,
+    }
+
+
+def _cited(resolved: dict) -> list[dict]:
+    cites = list(resolved.get("summary_citations") or [])
+    for key in ("drivers", "risks", "catalysts"):
+        for item in resolved.get(key) or []:
+            cites.extend(item.get("citations") or [])
+    return cites
+
+
+def _generation(result: AnalysisResult, reg, reason: str, session_state: str, previous: dict | None,
+                official: dict | None, target: str, env: Env, settings: Settings) -> dict:
+    """What the dashboard needs to explain how this outlook was produced (no prompt text, no secrets)."""
+    cites = _cited(result.resolved)
+    directions = {"bullish": 0, "neutral": 0, "bearish": 0}
+    for d in result.outlook.drivers:
+        directions[d.direction] = directions.get(d.direction, 0) + 1
+    m = result.meta
+    return {
+        "model": m.get("model"), "model_alias": env.claude_model, "effort": env.claude_effort,
+        "attempts": m.get("attempts"), "input_tokens": m.get("input_tokens"), "output_tokens": m.get("output_tokens"),
+        "duration_ms": m.get("duration_ms"), "citation_repairs": m.get("citation_repairs", 0),
+        "trigger": reason, "session_state": session_state,
+        "facts_available": len(reg.facts), "facts_cited": len({c["id"] for c in cites}),
+        "sources_cited": sorted({c.get("source") for c in cites if c.get("source")}),
+        "driver_directions": directions,
+        "previous": previous,
+        "official": {
+            "session_date": target, "is_official": official is not None,
+            "benchmark": settings.scoring.benchmark, "neutral_band_pct": settings.scoring.neutral_band_pct,
+        },
     }
 
 
@@ -92,6 +124,10 @@ def run(now: datetime | None = None, *, force: bool = False, fake_llm: bool = Fa
         run_rec["llm"] = {"called": call, "reason": reason}
         if latest and not env.llm_enabled and not fake_llm:
             latest["model_status"] = {"available": False, "kind": "disabled", "since": utcnow_iso(now)}
+        if latest and not call:
+            # The outlook was re-examined against fresh data and kept: say so, so it doesn't look abandoned.
+            latest["last_checked_at"] = utcnow_iso(now)
+            latest["last_check_reason"] = reason
             store.write("latest.json", latest)
 
         if call:
@@ -115,6 +151,10 @@ def run(now: datetime | None = None, *, force: bool = False, fake_llm: bool = Fa
                 gate.register_success(state, fp, now)
                 run_rec["llm"].update(ok=True, **{k: result.meta.get(k) for k in
                                                   ("model", "attempts", "input_tokens", "output_tokens", "citation_repairs")})
+                official = (scoring.record_candidate(store, {"outlook": result.outlook.outlook,
+                                                             "confidence": result.outlook.confidence},
+                                                     now, result.meta.get("model") or "")
+                            if not fake_llm else None)
                 latest = {
                     **result.resolved,
                     "generated_at": utcnow_iso(now),
@@ -126,11 +166,13 @@ def run(now: datetime | None = None, *, force: bool = False, fake_llm: bool = Fa
                     "facts": reg.to_list(),
                     "sources": _sources_registry(settings),
                     "disclaimer": "Informational only; not investment advice. Outlooks are probabilistic and often wrong.",
+                    "last_checked_at": utcnow_iso(now),
+                    "last_check_reason": reason,
+                    "generation": _generation(result, reg, reason, session.state, previous, official,
+                                              target_session_for_prediction(now), env, settings),
                 }
                 store.write("latest.json", latest)
                 store.append_line(HISTORY_FILE, _history_entry(result, now, session.state))
-                if not fake_llm:
-                    scoring.record_candidate(store, latest, now, result.meta.get("model") or "")
 
         # ---- scoring ---------------------------------------------------------------
         bench = settings.instrument(settings.scoring.benchmark.lower())
@@ -179,7 +221,7 @@ def _finish(store: Store, state: dict, health: dict, run_rec: dict, now: datetim
         "llm_enabled": env.llm_enabled,
         "model_alias": env.claude_model,
         "cooldown": state.get("cooldown") or {},
-        "schedule": "every 15 minutes (GitHub Actions cron; may be delayed under load)",
+        "schedule": "every 15 minutes (heartbeat dispatch, cron backup)",
         "stale_after_minutes": settings.freshness.stale_after_minutes,
         "alert_after_minutes": settings.freshness.alert_after_minutes,
     }
