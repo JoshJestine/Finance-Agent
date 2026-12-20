@@ -121,7 +121,7 @@ def test_generate_retries_once_with_feedback(env, settings):
         calls.append(prompt)
         return LLMResult(bad if len(calls) == 1 else VALID, {"input_tokens": 10, "output_tokens": 5})
     res = analysis.generate(SNAP, registry(), None, env, settings, caller=caller)
-    assert len(calls) == 2 and "failed validation" in calls[1] and "9.9%" in calls[1]
+    assert len(calls) == 2 and "sent back by the automated checks" in calls[1] and "9.9%" in calls[1]
     assert res.meta["attempts"] == 2 and res.meta["input_tokens"] == 20
 
 

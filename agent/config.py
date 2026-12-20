@@ -82,8 +82,26 @@ class StockSettings(BaseModel):
     universe_url: str = "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/main/data/constituents.csv"
 
 
+class ReviewSettings(BaseModel):
+    """The rule-based reviewer (the "checker" in maker-checker) that can send a draft back once."""
+    enabled: bool = True
+    disagree_confidence: int = 65      # opposing a strong scorecard reading at or above this confidence
+    one_sided_confidence: int = 70     # no opposing or mixed driver at or above this confidence
+    earnings_days: int = 3             # a buy reporting earnings within this many days
+    max_same_sector_buys: int = 2
+
+
+class AlertSettings(BaseModel):
+    consecutive_failures: int = 3      # failed runs in a row
+    model_down_hours: float = 6        # model unavailable for this long
+    source_down_runs: int = 8          # a critical source failing this many runs in a row (2 hours)
+    critical_sources: list[str] = Field(default_factory=lambda: ["yahoo", "news", "stocks"])
+
+
 class Retention(BaseModel):
     outlook_history_days: int = 365
+    decision_log_days: int = 30
+    activity_days: int = 14
     health_runs: int = 50
     sparkline_points: int = 30
 
@@ -98,6 +116,8 @@ class Settings(BaseModel):
     scorecard: ScorecardSettings = Field(default_factory=ScorecardSettings)
     stocks: StockSettings = Field(default_factory=StockSettings)
     retention: Retention = Field(default_factory=Retention)
+    review: ReviewSettings = Field(default_factory=ReviewSettings)
+    alerts: AlertSettings = Field(default_factory=AlertSettings)
     instruments: list[Instrument] = Field(default_factory=list)
     rss_feeds: list[Feed] = Field(default_factory=list)
     headline_keywords: list[str] = Field(default_factory=list)
@@ -111,6 +131,7 @@ class Env(BaseModel):
     """Runtime environment. Values are read once; secrets are never logged or serialized."""
 
     llm_enabled: bool = True
+    llm_provider: str = "claude-cli"
     claude_model: str = "haiku"
     claude_effort: str = "low"
     claude_bin: str = "claude"
@@ -126,6 +147,7 @@ class Env(BaseModel):
         flag = e.get("LLM_ENABLED", "true").strip().lower()
         return cls(
             llm_enabled=flag not in {"0", "false", "no", "off"},
+            llm_provider=(e.get("LLM_PROVIDER") or "claude-cli").strip(),
             claude_model=(e.get("CLAUDE_MODEL") or settings.llm.default_model).strip(),
             claude_effort=(e.get("CLAUDE_EFFORT") or settings.llm.effort).strip(),
             claude_bin=e.get("CLAUDE_BIN", "claude"),
@@ -137,7 +159,7 @@ class Env(BaseModel):
         )
 
     def __repr__(self) -> str:  # never leak keys through repr
-        return f"Env(llm_enabled={self.llm_enabled}, claude_model={self.claude_model!r})"
+        return f"Env(llm_enabled={self.llm_enabled}, llm_provider={self.llm_provider!r}, claude_model={self.claude_model!r})"
 
     __str__ = __repr__
 

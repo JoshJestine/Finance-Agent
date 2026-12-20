@@ -24,6 +24,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import pandas as pd
 
+from agent import guard, scoring
 from agent.config import CONFIG_DIR, Feed, Settings
 from agent.logging_setup import log, redact
 from agent.market_clock import SessionInfo, parse_iso, session_bounds, utcnow_iso
@@ -37,7 +38,10 @@ logger = logging.getLogger(__name__)
 ET = ZoneInfo("America/New_York")
 BENCH = "SPY"
 CACHE = "cache"
-PICKS_FILE = "archive/picks.jsonl"
+PICKS_FILE = "archive/picks.jsonl"                    # the AI's graded picks
+SCREEN_PICKS_FILE = "archive/screen_picks.jsonl"      # the screen's own top picks: a baseline the AI must beat
+BASELINE_FILE = "archive/pick_baselines.jsonl"        # per session: share of S&P 500 members that beat SPY
+HORIZON_LONG = 5                                      # also grade picks over 5 sessions
 MIN_HISTORY = 210                       # trading days of data needed to score a stock
 WEIGHTS = {"trend": 0.30, "rs3m": 0.30, "rs1m": 0.15, "rsi": 0.15, "volume": 0.10}
 ROLE_LABEL = {"strong": "screen: strongest", "weak": "screen: weakest", "volatile": "screen: unusually volatile"}
@@ -465,7 +469,11 @@ def add_facts(sc: Screen, reg, settings: Settings) -> None:
                     url=quote_url(r["ticker"]), as_of=sc.as_of, live=sc.live, kind="stock")
         r["fact_id"] = f.id
         for hd in r.get("headlines") or []:
-            n = reg.add("N", label=f"{r['ticker']}: {hd['title']}", value=hd.get("source") or "Yahoo Finance", raw=None,
+            hit = guard.suspicious(hd["title"])
+            if hit:
+                reg.quarantine(hd["title"], hd.get("source") or "Yahoo Finance", hd.get("link"), hit)
+                continue
+            n = reg.add("N", label=f"{r['ticker']}: {guard.clean(hd['title'])}", value=hd.get("source") or "Yahoo Finance", raw=None,
                         source="news", url=hd["link"], as_of=hd.get("published"), kind="stock_news")
             hd["fact_id"] = n.id
 
@@ -577,12 +585,13 @@ def quotes(sc: Screen) -> dict:
 
 # --- grading -------------------------------------------------------------------------------
 
-def record_picks(store: Store, picks: dict, target: str, made_at: datetime, source: str) -> bool:
+def record_picks(store: Store, picks: dict, target: str, made_at: datetime, source: str,
+                 file: str = PICKS_FILE) -> bool:
     """Keep one graded set per session: the last set made before the open, else the first one made
     during the session (so picks can't be refreshed late in the day to look accurate)."""
     open_utc, _ = session_bounds(date.fromisoformat(target))
     pre_open = pd.Timestamp(made_at) < open_utc
-    rows = store.read_lines(PICKS_FILE)
+    rows = store.read_lines(file)
     mine = [r for r in rows if r["session_date"] == target]
     if mine:
         if any(r.get("actual") is not None for r in mine):
@@ -596,52 +605,100 @@ def record_picks(store: Store, picks: dict, target: str, made_at: datetime, sour
                      "base": p["base"], "predicted": p["predicted"], "low": p["low"], "high": p["high"],
                      "actual": None})
     rows.sort(key=lambda r: r["session_date"])
-    store.write_lines(PICKS_FILE, rows[-3000:])
+    store.write_lines(file, rows[-3000:])
     return True
 
 
-def score_picks(store: Store, closes: pd.DataFrame, now: datetime) -> int:
+def _session_return(col: pd.Series, d: pd.Timestamp, sessions: int = 1) -> float | None:
+    """% return from the close before session d to the close `sessions` sessions later (d included)."""
+    col = col.dropna()
+    if d not in col.index:
+        return None
+    i = col.index.get_loc(d)
+    j = i + sessions - 1
+    if i == 0 or j >= len(col):
+        return None
+    return round((float(col.iloc[j]) / float(col.iloc[i - 1]) - 1) * 100, 2)
+
+
+def _record_baseline(store: Store, closes: pd.DataFrame, d: pd.Timestamp) -> None:
+    """Random-pick baseline: what share of S&P 500 members beat SPY in session d."""
+    key = d.date().isoformat()
+    rows = store.read_lines(BASELINE_FILE)
+    if any(r["session_date"] == key for r in rows) or BENCH not in closes or d not in closes.index:
+        return
+    i = closes.index.get_loc(d)
+    if i == 0:
+        return
+    rets = (closes.iloc[i] / closes.iloc[i - 1] - 1).dropna()
+    if BENCH not in rets or len(rets) < 50:
+        return
+    members = rets.drop(BENCH)
+    rows.append({"session_date": key, "beat_pct": round(float((members > rets[BENCH]).mean() * 100), 1),
+                 "n": int(len(members))})
+    store.write_lines(BASELINE_FILE, sorted(rows, key=lambda r: r["session_date"])[-1000:])
+
+
+def score_picks(store: Store, closes: pd.DataFrame, now: datetime, file: str = PICKS_FILE) -> int:
+    """Grade each pick after its session (vs SPY that day), and again after 5 sessions."""
     if closes is None or closes.empty:
         return 0
-    rows = store.read_lines(PICKS_FILE)
+    rows = store.read_lines(file)
     done = 0
+    bench = closes.get(BENCH)
+    last_complete = None
+    for d in reversed(closes.index):
+        _, cu = session_bounds(d.date())
+        if pd.Timestamp(now) >= cu + pd.Timedelta(minutes=30):
+            last_complete = d
+            break
     for r in rows:
-        if r.get("actual") is not None:
-            continue
         d = pd.Timestamp(r["session_date"])
-        _, close_utc = session_bounds(d.date())
-        if pd.Timestamp(now) < close_utc + pd.Timedelta(minutes=30) or d not in closes.index:
-            continue
         col = closes.get(r["symbol"])
-        if col is None or pd.isna(col.get(d)):
+        if col is None:
             continue
-        prior = col[col.index < d].dropna()
-        bench = closes.get(BENCH)
-        if prior.empty:
-            continue
-        actual = float(col[d])
-        r["actual"] = round(actual, 2)
-        r["return_pct"] = round((actual / float(prior.iloc[-1]) - 1) * 100, 2)
-        if bench is not None and not pd.isna(bench.get(d)):
-            bp = bench[bench.index < d].dropna()
-            r["sp500_pct"] = round((float(bench[d]) / float(bp.iloc[-1]) - 1) * 100, 2) if not bp.empty else None
-        r["error_pct"] = round((r["predicted"] / actual - 1) * 100, 2)
-        r["in_range"] = r["low"] <= actual <= r["high"]
-        if r.get("sp500_pct") is not None:
-            r["right"] = r["return_pct"] > r["sp500_pct"] if r["side"] == "buy" else r["return_pct"] < r["sp500_pct"]
-        r["scored_at"] = utcnow_iso(now)
-        done += 1
+        if r.get("actual") is None:
+            _, close_utc = session_bounds(d.date())
+            if pd.Timestamp(now) < close_utc + pd.Timedelta(minutes=30) or d not in closes.index or pd.isna(col.get(d)):
+                continue
+            ret = _session_return(col, d)
+            if ret is None:
+                continue
+            actual = float(col[d])
+            r["actual"] = round(actual, 2)
+            r["return_pct"] = ret
+            r["sp500_pct"] = _session_return(bench, d) if bench is not None else None
+            r["error_pct"] = round((r["predicted"] / actual - 1) * 100, 2)
+            r["in_range"] = r["low"] <= actual <= r["high"]
+            if r.get("sp500_pct") is not None:
+                r["right"] = r["return_pct"] > r["sp500_pct"] if r["side"] == "buy" else r["return_pct"] < r["sp500_pct"]
+            r["scored_at"] = utcnow_iso(now)
+            done += 1
+            if file == PICKS_FILE:
+                _record_baseline(store, closes, d)
+        if r.get("actual") is not None and r.get("right_5d") is None and last_complete is not None and d in closes.index:
+            idx = col.dropna().index
+            if d in idx and idx.get_loc(d) + HORIZON_LONG - 1 < len(idx) and idx[idx.get_loc(d) + HORIZON_LONG - 1] <= last_complete:
+                r5 = _session_return(col, d, HORIZON_LONG)
+                b5 = _session_return(bench, d, HORIZON_LONG) if bench is not None else None
+                if r5 is not None and b5 is not None:
+                    r["return_5d_pct"], r["sp500_5d_pct"] = r5, b5
+                    r["right_5d"] = r5 > b5 if r["side"] == "buy" else r5 < b5
+                    done += 1
     if done:
-        store.write_lines(PICKS_FILE, rows)
+        store.write_lines(file, rows)
     return done
 
 
-def _agg(rows: list[dict]) -> dict:
-    def side(s):
-        sel = [r for r in rows if r["side"] == s and r.get("right") is not None]
+def _agg(rows: list[dict], key: str = "right", ret: str = "return_pct", bench: str = "sp500_pct") -> dict:
+    def side(sd):
+        sel = [r for r in rows if r["side"] == sd and r.get(key) is not None]
         n = len(sel)
-        return {"n": n, "right_rate": round(sum(r["right"] for r in sel) / n * 100) if n else None,
-                "avg_vs_sp500": round(sum(r["return_pct"] - r["sp500_pct"] for r in sel) / n, 2) if n else None}
+        hits = sum(r[key] for r in sel)
+        ci = scoring.wilson(hits, n)
+        return {"n": n, "right_rate": round(hits / n * 100) if n else None,
+                "ci_low": ci[0] if ci else None, "ci_high": ci[1] if ci else None,
+                "avg_vs_sp500": round(sum(r[ret] - r[bench] for r in sel) / n, 2) if n else None}
     err = [abs(r["error_pct"]) for r in rows if r.get("error_pct") is not None]
     rng = [r["in_range"] for r in rows if r.get("in_range") is not None]
     return {"buy": side("buy"), "avoid": side("avoid"),
@@ -652,8 +709,21 @@ def _agg(rows: list[dict]) -> dict:
 def picks_summary(store: Store) -> dict:
     rows = store.read_lines(PICKS_FILE)
     graded = [r for r in rows if r.get("actual") is not None]
-    last_day = max((r["session_date"] for r in graded), default=None)
+    sessions = {r["session_date"] for r in graded}
+    last_day = max(sessions, default=None)
     last = [r for r in graded if r["session_date"] == last_day]
-    return {"all": _agg(graded), "sessions": len({r["session_date"] for r in graded}),
+    # Baselines on exactly the sessions the AI was graded on.
+    base = [b for b in store.read_lines(BASELINE_FILE) if b["session_date"] in sessions]
+    beat = round(sum(b["beat_pct"] for b in base) / len(base), 1) if base else None
+    screen = [r for r in store.read_lines(SCREEN_PICKS_FILE) if r.get("actual") is not None and r["session_date"] in sessions]
+    long_rows = [r for r in graded if r.get("right_5d") is not None]
+    return {"all": _agg(graded), "sessions": len(sessions),
+            "all_5d": {**_agg(long_rows, "right_5d", "return_5d_pct", "sp500_5d_pct"),
+                       "sessions": len({r["session_date"] for r in long_rows})},
+            "baselines": {
+                "random": {"sessions": len(base), "buy_right_rate": beat, "avoid_right_rate": None if beat is None else round(100 - beat, 1),
+                           "note": "Expected hit rate of picking S&P 500 stocks at random on the same days."},
+                "screen": {**_agg(screen), "note": "The screen's own top-ranked picks, graded the same way."},
+            },
             "last_session": {"date": last_day, **_agg(last), "rows": last} if last_day else None,
             "pending": len([r for r in rows if r.get("actual") is None])}

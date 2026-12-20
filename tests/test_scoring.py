@@ -51,7 +51,9 @@ def test_summary_windows_and_calibration(tmp_path, settings):
         {"session_date": "2026-12-21", "outlook": "bullish", "confidence": 60, "hit": None},
     ])
     out = scoring.summarize(s, utc(2026, 12, 18, 22), settings)
-    assert out["windows"]["all"] == {"n": 3, "hit_rate": 66.7, "baseline_bullish_hit_rate": 66.7}
+    w = out["windows"]["all"]
+    assert (w["n"], w["hit_rate"], w["baseline_bullish_hit_rate"]) == (3, 66.7, 66.7)
+    assert w["ci_low"] < 66.7 < w["ci_high"] and w["beats_baseline_significantly"] is False and 0 <= w["brier"] <= 1
     assert out["pending"] == 1
     cal = {b["range"]: b for b in out["calibration"]}
     assert cal["60-69"]["n"] == 1 and cal["70-79"]["hit_rate"] == 0.0

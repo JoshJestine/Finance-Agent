@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from agent import indicators as ind
+from agent import guard, indicators as ind
 from agent.config import Instrument, Settings
 from agent.ingest import RawData
 from agent.market_clock import minutes_since, utcnow_iso
@@ -35,14 +35,20 @@ class Fact:
     kind: str = "data"         # data | indicator | headline | event | stock | stock_news
 
     def line(self) -> str:
+        # Labels and values can carry third-party text (headlines, company names): never let it
+        # break the one-fact-per-line format (see agent.guard).
         ts = (self.as_of or "")[:16]
-        return f"{self.id} | {self.label} | {self.value} | {self.source} | {ts}"
+        return f"{self.id} | {guard.clean(self.label, 240)} | {guard.clean(self.value, 700)} | {self.source} | {ts}"
 
 
 @dataclass
 class FactRegistry:
     facts: list[Fact] = field(default_factory=list)
     _counters: dict[str, int] = field(default_factory=lambda: {"F": 0, "N": 0, "E": 0, "S": 0})
+    quarantined: list[dict] = field(default_factory=list)   # third-party text kept out of the prompt
+
+    def quarantine(self, text: str, source: str, url: str | None, match: str) -> None:
+        self.quarantined.append({"text": guard.clean(text, 200), "source": source, "url": url, "matched": match})
 
     def add(self, prefix: str, **kw) -> Fact:
         self._counters[prefix] += 1
@@ -315,6 +321,11 @@ def build(settings: Settings, raw: RawData) -> tuple[dict, FactRegistry]:
     news = raw.data("news")
     if news:
         for h in news["headlines"][:12]:
+            hit = guard.suspicious(h["title"])
+            if hit:
+                reg.quarantine(h["title"], h["source"], h["link"], hit)
+                continue
+            h = {**h, "title": guard.clean(h["title"])}
             f = reg.add("N", label=h["title"], value=h["source"], raw=None, source="news", url=h["link"],
                         as_of=h["published"], kind="headline")
             headlines.append({**h, "fact_id": f.id})

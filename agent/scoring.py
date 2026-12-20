@@ -10,6 +10,7 @@ An "always bullish" baseline is computed on the same sessions for comparison.
 """
 from __future__ import annotations
 
+import math
 from datetime import date, datetime, timedelta
 
 import pandas as pd
@@ -41,6 +42,26 @@ def record_candidate(store: Store, outlook: dict, made_at: datetime, model: str,
     rows.sort(key=lambda r: r["session_date"])
     store.write_lines(file, rows)
     return row
+
+
+def wilson(hits: int, n: int, z: float = 1.96) -> tuple[float, float] | None:
+    """95% Wilson score interval for a hit rate, in percent. Honest on small samples."""
+    if not n:
+        return None
+    p = hits / n
+    d = 1 + z * z / n
+    c = (p + z * z / (2 * n)) / d
+    m = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d
+    return round(max(0.0, c - m) * 100, 1), round(min(1.0, c + m) * 100, 1)
+
+
+def brier(rows: list[dict]) -> float | None:
+    """Mean squared gap between stated confidence (as a probability of a hit) and the outcome.
+    0 is perfect; always saying 50% scores 0.25; lower is better."""
+    sel = [r for r in rows if r.get("hit") is not None and r.get("confidence") is not None]
+    if not sel:
+        return None
+    return round(sum((r["confidence"] / 100 - (1.0 if r["hit"] else 0.0)) ** 2 for r in sel) / len(sel), 3)
 
 
 def is_hit(outlook: str, ret: float, band: float) -> bool:
@@ -96,10 +117,17 @@ def summarize(store: Store, now: datetime, settings: Settings, file: str = PRED_
             cutoff = (now - timedelta(days=days)).date().isoformat()
             sel = [r for r in scored if r["session_date"] >= cutoff]
         n = len(sel)
+        hits = sum(r["hit"] for r in sel)
+        ci = wilson(hits, n)
+        base = round(sum(r.get("baseline_bullish_hit", False) for r in sel) / n * 100, 1) if n else None
         return {
             "n": n,
-            "hit_rate": round(sum(r["hit"] for r in sel) / n * 100, 1) if n else None,
-            "baseline_bullish_hit_rate": round(sum(r.get("baseline_bullish_hit", False) for r in sel) / n * 100, 1) if n else None,
+            "hit_rate": round(hits / n * 100, 1) if n else None,
+            "ci_low": ci[0] if ci else None, "ci_high": ci[1] if ci else None,
+            "brier": brier(sel),
+            "baseline_bullish_hit_rate": base,
+            # Is the gap to the baseline bigger than luck? Only when the baseline sits outside the interval.
+            "beats_baseline_significantly": (ci[0] > base) if ci and base is not None else None,
         }
 
     buckets = []
@@ -113,7 +141,8 @@ def summarize(store: Store, now: datetime, settings: Settings, file: str = PRED_
         "neutral_band_pct": settings.scoring.neutral_band_pct,
         "method": ("One official call per session: the last outlook made before the 09:30 ET open, scored on the "
                    f"{settings.scoring.benchmark} close-to-close move. Bullish is a hit above +{settings.scoring.neutral_band_pct}%, "
-                   f"bearish below -{settings.scoring.neutral_band_pct}%, neutral within that band."),
+                   f"bearish below -{settings.scoring.neutral_band_pct}%, neutral within that band. Ranges are 95% confidence "
+                   "intervals; the Brier score compares stated confidence with outcomes (0 is perfect, 0.25 is a coin flip)."),
         "windows": {"30d": window(30), "90d": window(90), "all": window(None)},
         "calibration": buckets,
         "pending": len(pending),

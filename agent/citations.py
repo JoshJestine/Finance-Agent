@@ -83,12 +83,19 @@ def repair(o: Outlook, reg: FactRegistry) -> tuple[Outlook, list[str]]:
     return (Outlook.model_validate(data) if notes else o), notes
 
 
+def _strip_own_confidence(text: str, confidence: int) -> str:
+    """'55% confidence' / 'confidence of 55%' state the model's own call, not a market fact."""
+    c = re.escape(str(confidence))
+    return re.sub(rf"(?i)\b{c}\s*%\s+confiden\w*|\bconfiden\w*\s+(?:of|at|is|level of)?\s*{c}\s*%", "", text)
+
+
 def validate(o: Outlook, reg: FactRegistry) -> list[str]:
     """Return a list of human-readable problems (empty means valid)."""
     known = reg.by_id()
     errors: list[str] = []
 
     def check(where: str, text: str, ids: list[str]) -> None:
+        text = _strip_own_confidence(text, o.confidence)
         missing = [i for i in ids if i not in known]
         if missing:
             errors.append(f"{where}: unknown fact ids {missing}")

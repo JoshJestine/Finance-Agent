@@ -11,7 +11,7 @@ import traceback
 from datetime import datetime, timezone
 from typing import Callable
 
-from agent import __version__, gate, scorecard, scoring, stocks
+from agent import __version__, audit, evals, gate, quality, scorecard, scoring, stocks
 from agent.analysis import AnalysisResult, fake_generate, generate
 from agent.config import Env, Settings, get_settings
 from agent.ingest import RawData, ingest
@@ -72,6 +72,7 @@ def _generation(result: AnalysisResult, reg, reason: str, session_state: str, pr
     return {
         "model": m.get("model"), "model_alias": env.claude_model, "effort": env.claude_effort,
         "attempts": m.get("attempts"), "input_tokens": m.get("input_tokens"), "output_tokens": m.get("output_tokens"),
+        "provider": env.llm_provider, "prompt_version": audit.prompt_version(),
         "duration_ms": m.get("duration_ms"), "citation_repairs": m.get("citation_repairs", 0),
         "trigger": reason, "session_state": session_state,
         "facts_available": len(reg.facts), "facts_cited": len({c["id"] for c in cites}),
@@ -127,13 +128,18 @@ def _publish_stocks(store: Store, screen, card: dict | None, session, now: datet
     live prices for every S&P 500 member, and the picks' track record."""
     mkt = (card["composite"] / 100 * settings.stocks.max_market_move_pct) if card else 0.0
     frac = stocks.session_fraction_left(session, now)
+    target = target_session_for_prediction(now)
+    sp = {"source": "screen", "made_at": utcnow_iso(now), "target_session": target,
+          "market_move_pct": round(mkt, 2), "session_fraction_left": round(frac, 2),
+          **stocks.screen_picks(screen, mkt, frac)}
+    if sp.get("buy") or sp.get("avoid"):
+        # The screen's own picks are graded too, as the baseline the AI's picks must beat.
+        stocks.record_picks(store, sp, target, now, "screen", file=stocks.SCREEN_PICKS_FILE)
     store.write("stocks.json", {
         "generated_at": utcnow_iso(now), "as_of": screen.as_of, "live": screen.live,
         "universe_count": len(screen.universe), "scored": int(len(screen.metrics) - (stocks.BENCH in screen.metrics.index)),
         "sp500": screen.bench,
-        "screen_picks": {"source": "screen", "made_at": utcnow_iso(now), "target_session": target_session_for_prediction(now),
-                         "market_move_pct": round(mkt, 2), "session_fraction_left": round(frac, 2),
-                         **stocks.screen_picks(screen, mkt, frac)},
+        "screen_picks": sp,
         "shortlist": [{k: r.get(k) for k in ("ticker", "name", "sector", "role", "score", "price", "day_pct", "rs_3m",
                                              "vs_200d", "rsi", "unusual_vol", "target_upside", "earnings")}
                       for r in screen.shortlist],
@@ -141,6 +147,73 @@ def _publish_stocks(store: Store, screen, card: dict | None, session, now: datet
         "quotes": stocks.quotes(screen),
         "record": stocks.picks_summary(store),
     })
+
+
+def _evidence_labels(doc: dict) -> dict[str, str]:
+    """Cited data points of an outlook, keyed by label (fact ids change every run, labels don't)."""
+    out = {}
+    for d in doc.get("drivers") or []:
+        for c in d.get("citations") or []:
+            if c.get("kind") not in ("stock", "stock_news"):
+                out[c["label"]] = d.get("direction")
+    return out
+
+
+def _changes(prev: dict | None, new: dict) -> dict | None:
+    """What changed between the previous published outlook and this one."""
+    if not prev or not prev.get("outlook"):
+        return None
+    before, after = _evidence_labels(prev), _evidence_labels(new)
+    picks = {}
+    for side in ("buy", "avoid"):
+        old = [p["ticker"] for p in ((prev.get("picks") or {}).get(side) or [])]
+        cur = [p["ticker"] for p in ((new.get("picks") or {}).get(side) or [])]
+        picks[side] = {"added": [t for t in cur if t not in old], "removed": [t for t in old if t not in cur],
+                       "kept": [t for t in cur if t in old]}
+    sc_prev = ((prev.get("generation") or {}).get("scorecard") or {}).get("composite")
+    sc_new = ((new.get("generation") or {}).get("scorecard") or {}).get("composite")
+    return {
+        "since": prev.get("generated_at"),
+        "outlook": {"from": prev["outlook"], "to": new["outlook"]},
+        "confidence": {"from": prev.get("confidence"), "to": new.get("confidence")},
+        "evidence_added": [{"label": k, "direction": v} for k, v in after.items() if k not in before][:6],
+        "evidence_dropped": [{"label": k, "direction": v} for k, v in before.items() if k not in after][:6],
+        "picks": picks,
+        "scorecard": {"from": sc_prev, "to": sc_new} if sc_prev is not None and sc_new is not None else None,
+    }
+
+
+def _alerts(health: dict, latest: dict | None, now: datetime, settings: Settings) -> list[dict]:
+    """Conditions that need a human. The workflow turns these into a GitHub issue (and closes it)."""
+    cfg = settings.alerts
+    runs = health.get("runs") or []
+    out = []
+    streak = 0
+    for r in runs:
+        if r.get("status") != "failed":
+            break
+        streak += 1
+    if streak >= cfg.consecutive_failures:
+        out.append({"key": "runs_failing", "title": f"The last {streak} agent runs failed",
+                    "detail": (runs[0].get("error") or "")[:200]})
+    ms = (latest or {}).get("model_status") or {}
+    since = ms.get("since")
+    if ms.get("available") is False and ms.get("kind") != "disabled" and since:
+        hours = (now - datetime.fromisoformat(since.replace("Z", "+00:00"))).total_seconds() / 3600
+        if hours >= cfg.model_down_hours:
+            out.append({"key": "model_unavailable", "title": f"AI model unavailable for {hours:.0f} hours ({ms.get('kind')})",
+                        "detail": "The site shows the last valid outlook marked stale. If the kind is auth, rotate the "
+                                  "CLAUDE_CODE_OAUTH_TOKEN secret (README: Rotating the token)."})
+    for src in cfg.critical_sources:
+        n = 0
+        for r in runs:
+            if src not in (r.get("sources_failed") or []):
+                break
+            n += 1
+        if n >= cfg.source_down_runs:
+            out.append({"key": f"source_down_{src}", "title": f"Data source '{src}' has failed {n} runs in a row",
+                        "detail": ((health.get("sources") or {}).get(src) or {}).get("error") or ""})
+    return out
 
 
 def run(now: datetime | None = None, *, force: bool = False, fake_llm: bool = False,
@@ -189,6 +262,11 @@ def run(now: datetime | None = None, *, force: bool = False, fake_llm: bool = Fa
                 if screen.shortlist:
                     stocks.add_facts(screen, reg, settings)
         lookup = screen.lookup() if screen and screen.shortlist else None
+        quality_issues = quality.check(snapshot) if market_ok else []
+        run_rec["quality_issues"] = len(quality_issues)
+        run_rec["quarantined"] = len(reg.quarantined)
+        health["data_quality"] = {"checked_at": utcnow_iso(now), "issues": quality_issues}
+        health["quarantined"] = {"checked_at": utcnow_iso(now), "items": reg.quarantined}
         failed = [k for k, r in raw.results.items() if r.status == "failed"]
         if failed:
             run_rec["status"] = "degraded"
@@ -217,15 +295,21 @@ def run(now: datetime | None = None, *, force: bool = False, fake_llm: bool = Fa
         if call:
             previous = ({"outlook": latest["outlook"], "confidence": latest["confidence"],
                          "generated_at": latest["generated_at"]} if has_outlook else None)
+            audit_ctx = dict(now=now, slot=slot, trigger=reason, snapshot=snapshot, reg=reg, previous=previous,
+                             quality=quality_issues, lookup=lookup, card=card, env=env, settings=settings)
             try:
                 if fake_llm:
                     result = fake_generate(snapshot, reg, previous, env, settings, shortlist=lookup)
                 else:
-                    result = generate(snapshot, reg, previous, env, settings, shortlist=lookup,
+                    result = generate(snapshot, reg, previous, env, settings, shortlist=lookup, card=card,
+                                      quality=quality.prompt_lines(quality_issues), now=now,
                                       **({"caller": llm_caller} if llm_caller else {}))
             except LLMError as exc:
                 gate.register_failure(state, exc.kind, str(exc), now, settings)
                 run_rec["llm"].update(ok=False, error_kind=exc.kind, error=redact(str(exc))[:200])
+                if not fake_llm:
+                    audit.append(store, audit.build_record(**audit_ctx, error=exc))
+                    run_rec["llm"]["decision_id"] = utcnow_iso(now)
                 run_rec["status"] = "degraded"
                 if latest:
                     latest["model_status"] = {"available": False, "since": state["cooldown"].get("last_error_at"),
@@ -233,8 +317,17 @@ def run(now: datetime | None = None, *, force: bool = False, fake_llm: bool = Fa
                     store.write("latest.json", latest)
             else:
                 gate.register_success(state, fp, now)
+                review_meta = result.meta.get("review") or {}
                 run_rec["llm"].update(ok=True, **{k: result.meta.get(k) for k in
-                                                  ("model", "attempts", "input_tokens", "output_tokens", "citation_repairs")})
+                                                  ("model", "attempts", "input_tokens", "output_tokens", "citation_repairs")},
+                                      outlook=result.outlook.outlook, confidence=result.outlook.confidence,
+                                      prev_outlook=(previous or {}).get("outlook"), prev_confidence=(previous or {}).get("confidence"),
+                                      verdict=review_meta.get("verdict"))
+                decision_id = None
+                if not fake_llm:
+                    audit.append(store, audit.build_record(**audit_ctx, meta=result.meta, outlook=result.outlook.model_dump()))
+                    decision_id = utcnow_iso(now)
+                    run_rec["llm"]["decision_id"] = decision_id
                 official = (scoring.record_candidate(store, {"outlook": result.outlook.outlook,
                                                              "confidence": result.outlook.confidence},
                                                      now, result.meta.get("model") or "")
@@ -243,9 +336,12 @@ def run(now: datetime | None = None, *, force: bool = False, fake_llm: bool = Fa
                 if picks and not fake_llm:
                     stocks.record_picks(store, picks, picks["target_session"], now, "ai")
                 resolved = {k: v for k, v in result.resolved.items() if k not in ("buy", "avoid")}
+                prev_latest = latest if has_outlook else None
                 latest = {
                     **resolved,
                     "picks": picks,
+                    "review": review_meta,
+                    "decision_id": decision_id,
                     "generated_at": utcnow_iso(now),
                     "model": result.meta.get("model"),
                     "is_placeholder": fake_llm,
@@ -259,6 +355,9 @@ def run(now: datetime | None = None, *, force: bool = False, fake_llm: bool = Fa
                     "generation": _generation(result, reg, reason, session.state, previous, official,
                                               target_session_for_prediction(now), env, settings, card),
                 }
+                latest["changes"] = _changes(prev_latest, latest)
+                if latest["changes"]:
+                    run_rec["llm"]["picks_changed"] = sum(len(v["added"]) for v in latest["changes"]["picks"].values())
                 store.write("latest.json", latest)
                 store.append_line(HISTORY_FILE, _history_entry(result, now, session.state))
 
@@ -280,6 +379,7 @@ def run(now: datetime | None = None, *, force: bool = False, fake_llm: bool = Fa
             run_rec["scorecard"] = {"composite": card["composite"], "direction": card["direction"]}
         if screen and screen.shortlist:
             run_rec["picks_scored"] = stocks.score_picks(store, screen.closes, now)
+            stocks.score_picks(store, screen.closes, now, file=stocks.SCREEN_PICKS_FILE)
             _publish_stocks(store, screen, card, session, now, settings)
 
         # The run itself can succeed while the model is locked out: report that as degraded so it is
@@ -338,7 +438,24 @@ def _finish(store: Store, state: dict, health: dict, run_rec: dict, now: datetim
         "stale_after_minutes": settings.freshness.stale_after_minutes,
         "alert_after_minutes": settings.freshness.alert_after_minutes,
     }
+    # Activity feed (what the agent did, run by run) and alerts that need a human.
+    latest = store.read("latest.json") or None
+    act = {**audit.activity_row(run_rec, latest), "ms": run_rec["duration_ms"]}
+    rows = [r for r in store.read_lines(audit.ACTIVITY_FILE) if older_than(settings.retention.activity_days, now, "t")(r)]
+    rows.append(act)
+    store.write_lines(audit.ACTIVITY_FILE, rows)
+    week = [r for r in rows if older_than(7, now, "t")(r)]
+    store.write("activity.json", {"generated_at": utcnow_iso(now), "rows": week})
+    health["alerts"] = _alerts(health, latest, now, settings)
+    try:
+        ev = evals.publish(store, now, settings)
+        health["evals"] = {"guardrails_pass_rate": ev["guardrails"]["pass_rate"],
+                           "first_draft_pass_rate": ev["decisions"]["first_draft_pass_rate"],
+                           "still_valid_rate": ev["decisions"]["regression"]["still_valid_rate"]}
+    except Exception as exc:  # noqa: BLE001 - metrics must never take the run down
+        log(logger, logging.WARNING, "evals failed", error=redact(str(exc))[:200])
     store.write("health.json", health)
+    audit.prune(store, now, settings.retention.decision_log_days)
 
     # Retention + website history (last 30 days only)
     store.prune_lines(HISTORY_FILE, older_than(settings.retention.outlook_history_days, now))
