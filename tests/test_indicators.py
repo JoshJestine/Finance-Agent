@@ -104,3 +104,25 @@ def test_build_snapshot_and_facts(settings, now):
     assert snap["calendar"][0]["fact_id"].startswith("E")
     assert snap["crypto"]["btc"]["source"] == "coingecko"
     assert all(f.url for f in reg.facts)
+
+
+def test_futures_change_ignores_contract_roll(settings):
+    """Daily ES=F closes splice contracts at expiry; the change must come from one contract's
+    5-minute series, measured from the last 4pm ET stock close."""
+    from datetime import datetime, timezone
+    sat = datetime(2026, 12, 19, 16, 0, tzinfo=timezone.utc)        # weekend: last close Fri 21:00Z
+    raw = _raw(settings, sat)
+    raw.daily["ES=F"] = series([7196.25, 7372.0])                     # Dec contract, then Mar (+2.44%)
+    idx = pd.date_range("2026-12-18 20:50", periods=5, freq="5min", tz="UTC")   # 20:50..21:10Z
+    raw.intraday["ES=F"] = pd.Series([7370.0, 7372.0, 7373.0, 7374.0, 7376.0], index=idx)
+    raw.last["ES=F"] = {"price": 7376.0, "ts": "2026-12-18T21:10:00Z"}
+    q = build_quote(settings.instrument("es"), raw, 30)
+    assert q["change_basis"] == "since_close"
+    assert q["prev_close"] == pytest.approx(7373.0)                   # the 21:00Z bar
+    assert q["change_pct"] == pytest.approx((7376 / 7373 - 1) * 100, abs=1e-3)
+
+
+def test_futures_fall_back_to_daily_without_intraday(settings, now):
+    raw = _raw(settings, now)
+    q = build_quote(settings.instrument("es"), raw, 30)
+    assert q["change_basis"] == "prior_close" and q["change_pct"] is not None

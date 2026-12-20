@@ -70,12 +70,16 @@ def fetch(symbols: list[str], downloader: Downloader | None = None) -> SourceRes
             pass
 
     last: dict[str, dict] = {}
+    intraday: dict[str, pd.Series] = {}
     try:
         intra_df = dl(period="5d", interval="5m", prepost=True, **common)
         for sym in symbols:
             s = extract_field(intra_df, sym)
             if not s.empty:
                 last[sym] = {"price": float(s.iloc[-1]), "ts": _iso_utc(s.index[-1])}
+                idx = pd.to_datetime(s.index)
+                s.index = idx.tz_localize("UTC") if idx.tz is None else idx.tz_convert("UTC")
+                intraday[sym] = s
     except Exception as exc:  # intraday is a nice-to-have; daily bars still work
         intra_err = f"intraday failed: {type(exc).__name__}"
     else:
@@ -89,6 +93,6 @@ def fetch(symbols: list[str], downloader: Downloader | None = None) -> SourceRes
     newest = max((v["ts"] for v in last.values()), default=None)
     detail = "; ".join(x for x in [f"missing daily: {', '.join(missing)}" if missing else "", intra_err or ""] if x)
     return SourceResult(
-        key="yahoo", status=status, data={"daily": daily, "last": last, "missing": missing},
+        key="yahoo", status=status, data={"daily": daily, "last": last, "intraday": intraday, "missing": missing},
         as_of=newest, detail=detail or None,
     )

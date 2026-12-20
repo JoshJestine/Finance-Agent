@@ -27,6 +27,7 @@ class RawData:
     daily: dict[str, pd.Series] = field(default_factory=dict)      # yahoo symbol -> daily closes
     last: dict[str, dict] = field(default_factory=dict)            # yahoo symbol -> latest print
     daily_source: dict[str, str] = field(default_factory=dict)     # yahoo symbol -> source key
+    intraday: dict[str, pd.Series] = field(default_factory=dict)   # yahoo symbol -> 5-minute closes (UTC)
 
     def get(self, key: str) -> SourceResult | None:
         return self.results.get(key)
@@ -60,6 +61,7 @@ def ingest(settings: Settings, env: Env, session: SessionInfo, now: datetime,
         if y.ok:
             raw.daily.update(y.data["daily"])
             raw.last.update(y.data["last"])
+            raw.intraday.update(y.data.get("intraday") or {})
             raw.daily_source.update({s: "yahoo" for s in y.data["daily"]})
 
         # Fallback: Stooq daily closes for anything Yahoo didn't return.

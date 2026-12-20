@@ -120,13 +120,26 @@ def build_quote(inst: Instrument, raw: RawData, spark_points: int) -> dict | Non
     window = LIVE_WINDOW_MIN[inst.trades]
     live = age is not None and age <= window and (inst.trades == "24h" or raw.session.state == "open")
 
+    # Futures: measure from the 5-minute series (always a single contract) against the price at the
+    # last 4pm ET stock close. Daily futures closes splice contracts at each quarterly roll, which
+    # can fake a 1-2% "move" (seen on the Dec 2026 expiry).
+    basis = "prior_close"
+    intra = raw.intraday.get(inst.symbol)
+    if inst.group == "futures" and intra is not None and not intra.empty and raw.session.last_close_utc:
+        cutoff = pd.Timestamp(raw.session.last_close_utc)
+        before = intra[intra.index <= cutoff]
+        if not before.empty and (cutoff - before.index[-1]) <= pd.Timedelta(minutes=30):
+            ref = float(before.iloc[-1])
+            if ref:
+                prev, change_pct, basis = ref, (price / ref - 1.0) * 100, "since_close"
+
     spark = [] if daily is None else [round(float(x), 4) for x in daily.iloc[-spark_points:].tolist()]
     return {
         "key": inst.key, "symbol": inst.symbol, "name": inst.name, "group": inst.group,
         "unit": inst.unit, "price": round(price, 4), "prev_close": None if prev is None else round(prev, 4),
         "change_pct": None if change_pct is None else round(change_pct, 3),
         "change_bp": None if change_disp is None else round(change_disp, 1),
-        "as_of": as_of, "live": live, "source": src,
+        "as_of": as_of, "live": live, "source": src, "change_basis": basis,
         "url": yahoo_url(inst.symbol) if src == "yahoo" else "https://stooq.com",
         "spark": spark,
     }
@@ -162,7 +175,9 @@ def build(settings: Settings, raw: RawData) -> tuple[dict, FactRegistry]:
         reg.add("F", label=f"{name} last", value=fmt_num(q["price"]), raw=q["price"],
                 source=q["source"], url=q["url"], as_of=q["as_of"], live=q["live"])
         if q["change_pct"] is not None:
-            reg.add("F", label=f"{name} change vs prior close", value=fmt_pct(q["change_pct"]),
+            what = ("change since the last 4pm ET stock-market close" if q.get("change_basis") == "since_close"
+                    else "change vs prior close")
+            reg.add("F", label=f"{name} {what}", value=fmt_pct(q["change_pct"]),
                     raw=q["change_pct"], source=q["source"], url=q["url"], as_of=q["as_of"], live=q["live"])
 
     # Indices: level/change + technicals
