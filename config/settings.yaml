@@ -28,6 +28,13 @@ scoring:
   neutral_band_pct: 0.25
   official_cutoff_et: "09:30"  # the last outlook before this time is the day's official call
 
+# Rule-based signal scorecard (see agent/scorecard.py and the "How it works" page).
+# Group weights are renormalised over the groups that have data on a given run.
+scorecard:
+  neutral_band: 15             # composite within +/-15 reads "neutral"
+  strong: 40                   # beyond +/-40 reads "bullish"/"bearish" rather than "leans"
+  weights: {trend: 0.25, momentum: 0.15, breadth: 0.20, volatility: 0.20, futures: 0.10, macro: 0.10}
+
 retention:
   outlook_history_days: 365
   health_runs: 50

@@ -65,6 +65,13 @@ class ScoringSettings(BaseModel):
     official_cutoff_et: str = "09:30"
 
 
+class ScorecardSettings(BaseModel):
+    neutral_band: float = 15       # |composite| below this reads "neutral"
+    strong: float = 40             # |composite| at or above this drops the "leans" qualifier
+    weights: dict[str, float] = Field(default_factory=lambda: {
+        "trend": 0.25, "momentum": 0.15, "breadth": 0.20, "volatility": 0.20, "futures": 0.10, "macro": 0.10})
+
+
 class Retention(BaseModel):
     outlook_history_days: int = 365
     health_runs: int = 50
@@ -78,6 +85,7 @@ class Settings(BaseModel):
     llm: LLMSettings = Field(default_factory=LLMSettings)
     gate: GateSettings = Field(default_factory=GateSettings)
     scoring: ScoringSettings = Field(default_factory=ScoringSettings)
+    scorecard: ScorecardSettings = Field(default_factory=ScorecardSettings)
     retention: Retention = Field(default_factory=Retention)
     instruments: list[Instrument] = Field(default_factory=list)
     rss_feeds: list[Feed] = Field(default_factory=list)

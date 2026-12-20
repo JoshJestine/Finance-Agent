@@ -18,26 +18,28 @@ from agent.config import Settings
 from agent.market_clock import parse_iso, session_bounds, target_session_for_prediction, utcnow_iso
 from agent.store import Store
 
-PRED_FILE = "archive/predictions.jsonl"
+PRED_FILE = "archive/predictions.jsonl"              # the AI's official calls
+SC_PRED_FILE = "archive/scorecard_predictions.jsonl"  # the rule-based scorecard's calls, graded the same way
 
 
-def record_candidate(store: Store, outlook: dict, made_at: datetime, model: str) -> dict | None:
+def record_candidate(store: Store, outlook: dict, made_at: datetime, model: str,
+                     file: str = PRED_FILE, extra: dict | None = None) -> dict | None:
     """Register an outlook as the official call for its target session if made before that open."""
     target = target_session_for_prediction(made_at)
     open_utc, _ = session_bounds(date.fromisoformat(target))
     if pd.Timestamp(made_at) >= open_utc:
         return None  # made during the session: informative, but not a pre-open call
-    rows = store.read_lines(PRED_FILE)
+    rows = store.read_lines(file)
     rows = [r for r in rows if not (r["session_date"] == target and r.get("hit") is None)]
     if any(r["session_date"] == target for r in rows):
         return None  # already scored (should not happen pre-open)
     row = {
         "session_date": target, "outlook": outlook["outlook"], "confidence": outlook["confidence"],
-        "made_at": utcnow_iso(made_at), "model": model, "return_pct": None, "hit": None,
+        "made_at": utcnow_iso(made_at), "model": model, "return_pct": None, "hit": None, **(extra or {}),
     }
     rows.append(row)
     rows.sort(key=lambda r: r["session_date"])
-    store.write_lines(PRED_FILE, rows)
+    store.write_lines(file, rows)
     return row
 
 
@@ -49,13 +51,14 @@ def is_hit(outlook: str, ret: float, band: float) -> bool:
     return abs(ret) <= band
 
 
-def score_pending(store: Store, closes: pd.Series | None, now: datetime, settings: Settings) -> int:
+def score_pending(store: Store, closes: pd.Series | None, now: datetime, settings: Settings,
+                  file: str = PRED_FILE) -> int:
     """Score every unscored prediction whose session has closed. Returns number scored."""
     if closes is None or closes.empty:
         return 0
     closes = closes.copy()
     closes.index = pd.to_datetime(closes.index).normalize()
-    rows = store.read_lines(PRED_FILE)
+    rows = store.read_lines(file)
     band = settings.scoring.neutral_band_pct
     scored = 0
     for r in rows:
@@ -77,12 +80,12 @@ def score_pending(store: Store, closes: pd.Series | None, now: datetime, setting
         r["scored_at"] = utcnow_iso(now)
         scored += 1
     if scored:
-        store.write_lines(PRED_FILE, rows)
+        store.write_lines(file, rows)
     return scored
 
 
-def summarize(store: Store, now: datetime, settings: Settings) -> dict:
-    rows = store.read_lines(PRED_FILE)
+def summarize(store: Store, now: datetime, settings: Settings, file: str = PRED_FILE) -> dict:
+    rows = store.read_lines(file)
     scored = [r for r in rows if r.get("hit") is not None]
     pending = [r for r in rows if r.get("hit") is None]
 
@@ -116,3 +119,17 @@ def summarize(store: Store, now: datetime, settings: Settings) -> dict:
         "pending": len(pending),
         "recent": list(reversed(rows[-30:])),
     }
+
+
+def compare(store: Store, limit: int = 30) -> list[dict]:
+    """Per session: the AI's official call next to the scorecard's, and what the benchmark did."""
+    ai = {r["session_date"]: r for r in store.read_lines(PRED_FILE)}
+    sc = {r["session_date"]: r for r in store.read_lines(SC_PRED_FILE)}
+    out = []
+    for d in sorted(set(ai) | set(sc), reverse=True)[:limit]:
+        a, s = ai.get(d) or {}, sc.get(d) or {}
+        ret = a.get("return_pct") if a.get("return_pct") is not None else s.get("return_pct")
+        out.append({"session_date": d, "return_pct": ret,
+                    "ai": {"outlook": a.get("outlook"), "confidence": a.get("confidence"), "hit": a.get("hit")} if a else None,
+                    "scorecard": {"outlook": s.get("outlook"), "composite": s.get("composite"), "hit": s.get("hit")} if s else None})
+    return out

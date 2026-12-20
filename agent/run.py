@@ -5,12 +5,13 @@ is kept and labelled stale when the model is unavailable)."""
 from __future__ import annotations
 
 import logging
+import os
 import time
 import traceback
 from datetime import datetime, timezone
 from typing import Callable
 
-from agent import __version__, gate, scoring
+from agent import __version__, gate, scorecard, scoring
 from agent.analysis import AnalysisResult, fake_generate, generate
 from agent.config import Env, Settings, get_settings
 from agent.ingest import RawData, ingest
@@ -22,6 +23,7 @@ from agent.store import Store, older_than
 
 logger = logging.getLogger(__name__)
 HISTORY_FILE = "archive/outlooks.jsonl"
+SCORECARD_FILE = "archive/scorecard.jsonl"
 MARKET_SOURCES = ("yahoo", "stooq")
 
 
@@ -59,7 +61,8 @@ def _cited(resolved: dict) -> list[dict]:
 
 
 def _generation(result: AnalysisResult, reg, reason: str, session_state: str, previous: dict | None,
-                official: dict | None, target: str, env: Env, settings: Settings) -> dict:
+                official: dict | None, target: str, env: Env, settings: Settings,
+                card: dict | None = None) -> dict:
     """What the dashboard needs to explain how this outlook was produced (no prompt text, no secrets)."""
     cites = _cited(result.resolved)
     directions = {"bullish": 0, "neutral": 0, "bearish": 0}
@@ -79,7 +82,27 @@ def _generation(result: AnalysisResult, reg, reason: str, session_state: str, pr
             "session_date": target, "is_official": official is not None,
             "benchmark": settings.scoring.benchmark, "neutral_band_pct": settings.scoring.neutral_band_pct,
         },
+        "scorecard": None if not card else {
+            "composite": card["composite"], "label": card["label"], "direction": card["direction"],
+            "agrees": card["direction"] == result.outlook.outlook,
+            "disagreement": scorecard.disagreement(result.outlook.outlook, card, settings),
+        },
     }
+
+
+def _publish_scorecard(store: Store, card: dict, now: datetime, settings: Settings) -> None:
+    """Current card plus a 30-day hourly history for the charts (full history kept in the archive)."""
+    row = {"t": utcnow_iso(now), "composite": card["composite"], "direction": card["direction"],
+           "session": card["session"], "groups": {g["key"]: g["score"] for g in card["groups"]}}
+    keep = older_than(settings.retention.outlook_history_days, now, field="t")
+    rows = [r for r in store.read_lines(SCORECARD_FILE) if keep(r)]
+    if rows and rows[-1]["t"][:13] == row["t"][:13]:
+        rows[-1] = row                       # one point per hour: the latest reading in that hour
+    else:
+        rows.append(row)
+    store.write_lines(SCORECARD_FILE, rows)
+    recent = older_than(30, now, field="t")
+    store.write("scorecard.json", {**card, "history": [r for r in rows if recent(r)]})
 
 
 def run(now: datetime | None = None, *, force: bool = False, fake_llm: bool = False,
@@ -105,6 +128,9 @@ def run(now: datetime | None = None, *, force: bool = False, fake_llm: bool = Fa
         raw: RawData = ingest(settings, env, session, now, yahoo_downloader=yahoo_downloader)
         market_ok = any(raw.results.get(k) and raw.results[k].ok for k in MARKET_SOURCES)
         snapshot, reg = build(settings, raw)
+        card = scorecard.compute(snapshot, settings) if market_ok else None
+        if card:
+            scorecard.add_facts(card, reg)
         failed = [k for k, r in raw.results.items() if r.status == "failed"]
         if failed:
             run_rec["status"] = "degraded"
@@ -169,7 +195,7 @@ def run(now: datetime | None = None, *, force: bool = False, fake_llm: bool = Fa
                     "last_checked_at": utcnow_iso(now),
                     "last_check_reason": reason,
                     "generation": _generation(result, reg, reason, session.state, previous, official,
-                                              target_session_for_prediction(now), env, settings),
+                                              target_session_for_prediction(now), env, settings, card),
                 }
                 store.write("latest.json", latest)
                 store.append_line(HISTORY_FILE, _history_entry(result, now, session.state))
@@ -177,8 +203,30 @@ def run(now: datetime | None = None, *, force: bool = False, fake_llm: bool = Fa
         # ---- scoring ---------------------------------------------------------------
         bench = settings.instrument(settings.scoring.benchmark.lower())
         closes = raw.daily.get(bench.symbol if bench else settings.scoring.benchmark)
+        if card:
+            scoring.record_candidate(store, {"outlook": card["direction"], "confidence": card["confidence_equivalent"]},
+                                     now, "scorecard", file=scoring.SC_PRED_FILE, extra={"composite": card["composite"]})
+            _publish_scorecard(store, card, now, settings)
         run_rec["scored"] = scoring.score_pending(store, closes, now, settings)
-        store.write("accuracy.json", scoring.summarize(store, now, settings))
+        scoring.score_pending(store, closes, now, settings, file=scoring.SC_PRED_FILE)
+        accuracy = scoring.summarize(store, now, settings)
+        sc_acc = scoring.summarize(store, now, settings, file=scoring.SC_PRED_FILE)
+        accuracy["scorecard"] = {k: sc_acc[k] for k in ("windows", "pending")}
+        accuracy["comparison"] = scoring.compare(store)
+        store.write("accuracy.json", accuracy)
+        if card:
+            run_rec["scorecard"] = {"composite": card["composite"], "direction": card["direction"]}
+
+        # The run itself can succeed while the model is locked out: report that as degraded so it is
+        # visible in the status panel and the Actions log, not hidden behind a green run.
+        cd = state.get("cooldown") or {}
+        if env.llm_enabled and gate.in_cooldown(state, now)[0] and run_rec["status"] == "ok":
+            run_rec["status"] = "degraded"
+            run_rec["model_unavailable"] = cd.get("last_error_kind")
+        if cd.get("last_error_kind") == "auth" and gate.in_cooldown(state, now)[0] and os.environ.get("GITHUB_ACTIONS"):
+            print("::error title=Claude access refused::The model call was refused (auth). "
+                  "Check the CLAUDE_CODE_OAUTH_TOKEN secret and that your Claude organization allows Claude Code. "
+                  "The site keeps showing the last valid outlook plus the live scorecard.", flush=True)
 
         # ---- publish snapshot ------------------------------------------------------
         if market_ok:

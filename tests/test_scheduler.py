@@ -139,3 +139,31 @@ def test_display_policy_hides_restricted_sources(settings):
     out = run_mod.apply_display_policy(snap, s)
     assert out["groups"]["index"][0]["price"] is None and out["groups"]["index"][0]["hidden"]
     assert out["groups"]["index"][1]["price"] == 2.0
+
+
+def test_scorecard_published_and_graded_alongside_ai(settings, env, fake_ingest, tmp_path):
+    pre_open = NOW - timedelta(hours=2)          # 08:01 ET: calls made now are graded on today's session
+    run_mod.run(pre_open, settings=settings, env=env, llm_caller=model_caller())
+    store = run_mod.Store(tmp_path)
+    card = store.read("scorecard.json")
+    assert -100 <= card["composite"] <= 100 and card["groups"] and len(card["history"]) == 1
+    latest = store.read("latest.json")
+    assert any(f["source"] == "indicators" and "scorecard" in f["label"].lower() for f in latest["facts"])
+    assert latest["generation"]["scorecard"]["composite"] == card["composite"]
+    acc = store.read("accuracy.json")
+    assert "windows" in acc["scorecard"] and acc["comparison"][0]["scorecard"]["outlook"] == card["direction"]
+    # a second run in the same hour updates the hourly point instead of adding one
+    run_mod.run(pre_open + timedelta(minutes=15), settings=settings, env=env, llm_caller=model_caller())
+    assert len(store.read("scorecard.json")["history"]) == 1
+
+
+def test_model_lockout_marks_runs_degraded(settings, env, fake_ingest, tmp_path):
+    run_mod.run(NOW, settings=settings, env=env, llm_caller=model_caller())
+
+    def refused(*a):
+        raise LLMError("auth", "API Error: 403 Your role does not include access to this feature.")
+    run_mod.run(NOW + timedelta(minutes=15), force=True, settings=settings, env=env, llm_caller=refused)
+    rec = run_mod.run(NOW + timedelta(minutes=30), settings=settings, env=env, llm_caller=refused)
+    assert rec["llm"]["called"] is False and rec["status"] == "degraded"
+    assert rec["model_unavailable"] == "auth"
+    assert run_mod.Store(tmp_path).read("scorecard.json")["generated_at"], "scorecard keeps updating"

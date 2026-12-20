@@ -58,3 +58,20 @@ def test_json_schema_is_strict():
     s = json_schema()
     assert s["additionalProperties"] is False
     assert set(s["required"]) >= {"outlook", "confidence", "drivers", "summary", "summary_fact_ids"}
+
+
+def test_consistency_problems():
+    from agent.analysis import consistency_problems
+    from agent.schema import Outlook
+
+    def make(outlook, conf, dirs):
+        return Outlook.model_validate({
+            "outlook": outlook, "confidence": conf, "horizon": "next session",
+            "drivers": [{"claim": f"Signal {i} is noted here.", "direction": d, "fact_ids": ["F1"]} for i, d in enumerate(dirs)],
+            "risks": [{"text": "Signals could reverse quickly.", "fact_ids": ["F1"]}], "catalysts": [],
+            "summary": "A short summary of the signals for the test.", "summary_fact_ids": ["F1"],
+            "uncertainty_note": "Signals are mixed today."})
+    assert consistency_problems(make("bullish", 60, ["bullish", "bearish", "neutral"])) == []
+    assert "no driver" in consistency_problems(make("bullish", 60, ["neutral", "bearish", "neutral"]))[0]
+    assert any("confidence" in p for p in consistency_problems(make("bearish", 80, ["bullish", "bullish", "bearish"])))
+    assert consistency_problems(make("neutral", 55, ["bullish", "bearish", "neutral"])) == []

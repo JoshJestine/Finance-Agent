@@ -17,6 +17,13 @@ Hard rules:
   aligned evidence. Mixed or stale data means lower confidence and usually "neutral".
 - If equity data is marked as-of a prior close (market closed), say so and lean on futures,
   rates, crypto and news for anything that has changed since.
+- Futures changes are measured since the last 4pm ET stock-market close, so they show what has
+  changed since stocks stopped trading. Never add them to the index's own daily move.
+- The fact sheet includes a rule-based "Signal scorecard" (a composite from -100 to +100 and six
+  group scores). Treat it as a cross-check, not a verdict. If your outlook differs from its
+  direction, explain why in a driver or in uncertainty_note.
+- Each driver's direction must match what that fact implies. A bullish or bearish outlook needs at
+  least one driver pointing the same way; when evidence is mixed, include the opposing drivers too.
 - Plain English. Summary under 100 words. No investment advice, no recommendations to buy or sell."""
 
 

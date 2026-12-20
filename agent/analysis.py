@@ -28,6 +28,20 @@ def _validation_messages(exc: ValidationError) -> list[str]:
     return [f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in exc.errors()][:10]
 
 
+def consistency_problems(outlook: Outlook) -> list[str]:
+    """Cheap sanity checks on the model's reasoning (not on its view)."""
+    dirs = [d.direction for d in outlook.drivers]
+    problems = []
+    if outlook.outlook in ("bullish", "bearish") and outlook.outlook not in dirs:
+        problems.append(f"outlook is {outlook.outlook} but no driver has direction {outlook.outlook}; "
+                        "add the driver that supports the call or change the outlook")
+    opposite = {"bullish": "bearish", "bearish": "bullish"}.get(outlook.outlook)
+    if opposite and outlook.confidence >= 75 and dirs.count(opposite) > dirs.count(outlook.outlook):
+        problems.append(f"confidence {outlook.confidence} is high although most drivers are {opposite}; "
+                        "lower the confidence or revisit the outlook")
+    return problems
+
+
 def generate(snapshot: dict, reg: FactRegistry, previous: dict | None, env: Env, settings: Settings,
              caller=call_claude) -> AnalysisResult:
     """Call the model, validate schema + citations, retry once with feedback. Raises LLMError."""
@@ -47,7 +61,7 @@ def generate(snapshot: dict, reg: FactRegistry, previous: dict | None, env: Env,
             feedback = _validation_messages(exc)
         else:
             outlook, repairs = citations.repair(outlook, reg)
-            feedback = citations.validate(outlook, reg)
+            feedback = citations.validate(outlook, reg) + consistency_problems(outlook)
             if not feedback:
                 meta = {**res.meta, "attempts": attempt, "input_tokens": total_in, "output_tokens": total_out,
                         "duration_ms": total_ms or None, "citation_repairs": len(repairs)}
