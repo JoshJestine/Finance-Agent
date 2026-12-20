@@ -69,14 +69,14 @@
   }
   async function load() {
     document.body.classList.add("loading-dim");
-    const [latest, snapshot, health, history, accuracy] = await Promise.all(
-      ["latest.json", "snapshot.json", "health.json", "history.json", "accuracy.json"].map(getJSON));
+    const [latest, snapshot, health, history, accuracy, card] = await Promise.all(
+      ["latest.json", "snapshot.json", "health.json", "history.json", "accuracy.json", "scorecard.json"].map(getJSON));
     document.body.classList.remove("loading-dim");
     if (!latest && !snapshot && !health) {
       if (!state.data) showBanner("crit", "!", "The dashboard couldn't load any data yet. The agent may not have completed its first run.");
       return;
     }
-    state.data = { latest, snapshot, health, history, accuracy };
+    state.data = { latest, snapshot, health, history, accuracy, card };
     render();
   }
 
@@ -84,9 +84,10 @@
     const d = state.data;
     if (!d) return;
     renderBanner(d);
-    renderHero(d.latest, d.health);
+    renderHero(d.latest, d.health, d.card);
     renderNarrative(d.latest, d.snapshot);
     renderModel(d.latest, d.health, d.accuracy);
+    renderScorecard(d.card, d.latest);
     renderMarkets(d.snapshot);
     renderTrack(d.history, d.accuracy);
     renderSources(d.latest, d.health);
@@ -118,7 +119,8 @@
   }
 
   // ---------- hero ----------
-  function renderHero(latest, health) {
+  const OUTAGE = { auth: "access refused", rate_limit: "usage limit reached", timeout: "timed out", disabled: "paused" };
+  function renderHero(latest, health, card) {
     const title = $("hero-title");
     if (!latest || !latest.outlook) {
       const paused = health && health.agent && health.agent.llm_enabled === false;
@@ -149,13 +151,14 @@
     const note = $("model-note");
     const ms = latest.model_status || {};
     const outlookAge = minutesAgo(latest.generated_at);
+    const live = card ? ` The rule-based scorecard is still live: ${Math.round(card.composite) > 0 ? "+" : ""}${Math.round(card.composite) || 0} (${card.label.toLowerCase()}), updated ${rel(card.generated_at)}.` : "";
     if (ms.available === false) {
-      note.textContent = ms.kind === "disabled"
+      note.textContent = (ms.kind === "disabled"
         ? `Model calls are paused by the operator. This is the last valid outlook, from ${rel(latest.generated_at)}; treat it as stale.`
-        : `The AI model is temporarily unavailable (${(ms.kind || "error").replace("_", " ")}). Showing the last valid outlook from ${rel(latest.generated_at)}; it is stale.${ms.retry_after ? " Next attempt after " + et(ms.retry_after) + "." : ""}`;
+        : `The AI model is unavailable (${OUTAGE[ms.kind] || "error"}). Showing its last valid outlook, from ${rel(latest.generated_at)}; treat it as stale.${ms.retry_after ? " Next attempt after " + et(ms.retry_after) + "." : ""}`) + live;
       note.hidden = false;
     } else if (outlookAge != null && outlookAge > 12 * 60) {
-      note.textContent = `This outlook is ${rel(latest.generated_at).replace(" ago", "")} old; treat it as stale.`;
+      note.textContent = `This outlook is ${rel(latest.generated_at).replace(" ago", "")} old; treat it as stale.${live}`;
       note.hidden = false;
     } else note.hidden = true;
   }
@@ -290,6 +293,26 @@
     clear($("pipeline")).append(...steps.map(([t, d]) => h("li", {}, h("strong", { text: t }), h("span", { text: d }))));
   }
 
+  function renderScorecard(card, latest) {
+    const box = $("sc-card");
+    if (!card) { box.hidden = true; return; }
+    box.hidden = false;
+    const ai = latest && latest.outlook;
+    const nb = (card.thresholds && card.thresholds.neutral_band) || 15;
+    const scDir = card.composite >= nb ? "bullish" : card.composite <= -nb ? "bearish" : "neutral";
+    const verdict = !ai ? "" : scDir === ai ? `Agrees with the AI's ${ai} call.`
+      : scDir === "neutral" ? `Neutral, while the AI is ${ai}: the AI is weighing context the rules don't capture, such as news and the calendar.`
+      : `Disagrees with the AI (${ai}). Treat the outlook with extra caution.`;
+    const top = card.groups.filter((g) => g.contribution != null).sort((a, b) => Math.abs(b.contribution) - Math.abs(a.contribution)).slice(0, 2);
+    clear($("sc-body")).append(
+      h("div", { class: "sc-row" },
+        h("p", { class: "sc-num" }, glyph(scDir), `${Math.round(card.composite) > 0 ? "+" : Math.round(card.composite) < 0 ? "−" : ""}${Math.abs(Math.round(card.composite))}`),
+        h("div", { class: "sc-text" },
+          h("p", {}, h("strong", { text: card.label }), h("span", { class: "muted", text: ` · −100 to +100 · updated ${rel(card.generated_at)}` })),
+          h("p", { class: "muted", text: `${verdict}${top.length ? ` Biggest influences: ${top.map((g) => `${g.name.toLowerCase()} (${g.contribution > 0 ? "+" : "−"}${Math.abs(Math.round(g.contribution))})`).join(", ")}.` : ""}` }))),
+      h("a", { class: "how-link", href: "how-it-works.html#today", text: "See every reading behind the score →" }));
+  }
+
   // ---------- citations ----------
   let citeSeq = 0;
   function chips(citations) {
@@ -376,7 +399,7 @@
         h("p", { class: "quote-name", text: q.name }),
         h("span", { class: `badge ${q.live ? "live" : "stale"}`, text: q.live ? "Live" : "As of close" })),
       h("p", { class: "quote-price", text: price }),
-      h("p", { class: "quote-chg" }, glyph(dir), chgText, h("span", { class: "muted", text: isYield ? " vs prior close" : " today" })),
+      h("p", { class: "quote-chg" }, glyph(dir), chgText, h("span", { class: "muted", text: isYield ? " vs prior close" : q.change_basis === "since_close" ? " since 4pm close" : " today" })),
       spark(q.spark),
       h("p", { class: "quote-foot" },
         h("span", { text: et(q.as_of) }),
@@ -505,6 +528,10 @@
           ? `${x.n} scored call${x.n === 1 ? "" : "s"} · always-bullish baseline ${fmtNum(x.baseline_bullish_hit_rate, 0)}%${better != null ? (better >= 0 ? " (beating it)" : " (trailing it)") : ""}`
           : "No scored calls yet" })));
     }
+    const sw = acc && acc.scorecard && acc.scorecard.windows && acc.scorecard.windows.all;
+    stats.append(h("div", { class: "stat" }, h("p", { class: "k", text: "Scorecard hit rate · all time" }),
+      h("p", { class: "v", text: sw && sw.n ? `${fmtNum(sw.hit_rate, 0)}%` : "—" }),
+      h("p", { class: "d", text: sw && sw.n ? `${sw.n} graded day${sw.n === 1 ? "" : "s"} · the rule-based cross-check` : "Rule-based cross-check; no graded days yet" })));
     stats.append(h("div", { class: "stat" }, h("p", { class: "k", text: "Awaiting score" }),
       h("p", { class: "v", text: String((acc && acc.pending) || 0) }), h("p", { class: "d", text: "Scored after the session closes" })));
 

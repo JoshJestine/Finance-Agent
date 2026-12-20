@@ -32,6 +32,7 @@
           <li><a href="#history">Track record</a></li>
           <li><a href="#sources">Sources</a></li>
           <li><a href="#health">Status</a></li>
+          <li><a href="how-it-works.html">How it works</a></li>
         </ul>
       </nav>
       <button class="theme-toggle" type="button" aria-label="Switch color theme" title="Switch color theme">
@@ -66,11 +67,16 @@
 
     <section id="model" class="section reveal" aria-labelledby="model-title">
       <h2 id="model-title" class="section-title">How the model made this call</h2>
-      <p class="section-sub">Python collects the data and computes every number. An AI model then reads that numbered fact sheet, weighs it, and must cite a fact for every claim. Nothing here is typed by a person.</p>
+      <p class="section-sub">Python collects the data and computes every number. An AI model then reads that numbered fact sheet, weighs it, and must cite a fact for every claim. Nothing here is typed by a person. <a href="how-it-works.html">See how it works, with charts →</a></p>
 
       <div class="card">
         <h3 class="card-title">Balance of evidence <span class="muted">· the drivers the model named</span></h3>
         <div id="balance"></div>
+      </div>
+
+      <div class="card" id="sc-card" hidden>
+        <h3 class="card-title">Cross-check: the signal scorecard <span class="muted">· simple published rules, updated every 15 minutes</span></h3>
+        <div id="sc-body"></div>
       </div>
 
       <div class="grid stats" id="model-stats"></div>

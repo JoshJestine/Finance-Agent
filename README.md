@@ -18,21 +18,53 @@ heartbeat.yml dispatches at :07/:22/:37/:52 (agent.yml cron as backup)  ← conc
        2. Ingest in parallel: Yahoo (yfinance), Treasury, FRED, EIA, CoinGecko, RSS, calendar
           (retries with backoff; Stooq fallback; a failing source never breaks the run)
        3. Indicators: returns, MAs, RSI, breadth, curve spreads, VIX percentile; each one a citable fact (F/N/E ids)
+          Signal scorecard: 12 readings in 6 groups -> one composite (-100..+100), also citable facts
        4. Materiality gate: the model is called only if something changed or the outlook is too old
        5. claude -p --model haiku --json-schema …  → Pydantic validation + citation check (1 retry)
-       6. Score yesterday's official call against SPY; write JSON; prune history
+       6. Grade the AI's and the scorecard's pre-open calls against SPY; write JSON; prune history
   ├─ force-push data/ to the `data` branch (one squashed commit, so the repo never grows)
   └─ deploy web/ + data/*.json to GitHub Pages
 ```
 
 The website is static HTML, CSS and JS that reads `data/*.json`. **Visitors never trigger model calls.**
+`how-it-works.html` explains the method to analysts with live charts, without implementation detail.
+
+### The signal scorecard
+
+`agent/scorecard.py` scores twelve readings with fixed, published rules (each from -1 bearish to +1
+bullish) and combines six groups with the weights in `config/settings.yaml`:
+
+| Group | Weight | Readings |
+|---|---|---|
+| Trend | 25% | S&P 500 vs its 200-day and 50-day averages |
+| Momentum | 15% | 1-month return; RSI(14) (stretched above 70 / below 30 counts against the move) |
+| Breadth | 20% | sectors above their 50-day average; sectors up on the day; equal-weight minus cap-weight, 1 month |
+| Fear gauge | 20% | VIX 1-year percentile; VIX daily change |
+| Futures | 10% | S&P 500 futures since the last 4pm ET stock close |
+| Rates & dollar | 10% | 10-year yield change; dollar index change |
+
+Missing readings are skipped and the remaining weights renormalised. The composite reads neutral within
+±15 and drops the "leans" qualifier beyond ±40. It serves three purposes: it keeps the site current when
+the AI is unavailable, it is given to the AI as citable facts (the AI must explain any disagreement), and its
+own pre-open call is graded exactly like the AI's, so the track record shows whether the AI beats simple rules.
+
+### Robustness checks on the AI
+
+- Schema validation, then every %/bp figure must appear in a cited fact (deterministic repair, then one retry).
+- A bullish or bearish call needs at least one driver pointing that way; high confidence against the
+  majority of drivers is sent back once.
+- Disagreement with a clear scorecard reading is flagged on the dashboard, not silently overridden.
+- Futures are measured on a single contract from the 5-minute series. Daily continuous-futures closes
+  splice contracts at each quarterly roll and can show a fake 1-2% move (this happened on the Dec 2026 expiry).
+- When the model is refused or rate-limited, runs report `degraded` and the Actions log gets an error
+  annotation for auth failures, so an outage is visible even though data collection keeps working.
 
 | Path | What |
 |---|---|
-| `agent/` | Python package: `sources/`, `indicators.py`, `snapshot.py` (fact registry), `gate.py`, `llm.py`, `analysis.py`, `citations.py`, `scoring.py`, `store.py`, `run.py` |
+| `agent/` | Python package: `sources/`, `indicators.py`, `snapshot.py` (fact registry), `scorecard.py`, `gate.py`, `llm.py`, `analysis.py`, `citations.py`, `scoring.py`, `store.py`, `run.py` |
 | `config/settings.yaml` | Instruments, feeds, thresholds, retention, per-source `public_display` flags |
 | `config/calendar.yaml` | Economic calendar from official schedules (refresh quarterly) |
-| `web/` | Dashboard (no build step) |
+| `web/` | Dashboard (`index.html`, `app.js`) and the explainer (`how-it-works.html`, `how.js`); shared `styles.css`; no build step |
 | `.github/workflows/` | `agent.yml` (run, deploy, backup cron), `heartbeat.yml` (reliable 15-minute trigger), `ci.yml` (tests), `keepalive.yml` |
 | `docs/DATA_SOURCES.md` | Every source's limits, licensing and display terms |
 
@@ -170,5 +202,5 @@ To deploy (the repo must be **public** for free Actions minutes and Pages):
 | Red "agent hasn't run" banner | The heartbeat stopped and cron is delayed or disabled. Check the Actions tab, run `gh workflow enable heartbeat.yml agent.yml`, then `gh workflow run heartbeat.yml`. |
 | Yahoo `failed` in Status | Yahoo rate-limited the runner's IP. Usually clears within a few runs; Stooq covers daily closes meanwhile. |
 | "Model unavailable (rate limit)" | Your plan's usage limit was reached. The agent waits out the cooldown automatically. |
-| "Model unavailable (auth)" | Token expired or revoked. Rotate it (see above). |
+| "Model unavailable (access refused)" | Either the token expired or was revoked (rotate it, see above), or the error says `403 Your role does not include access to this feature`: your Claude organization no longer allows Claude Code for your role. Only an org admin can fix that; the agent retries every 12 hours and the scorecard keeps the site current meanwhile. |
 | Outlook never updates, model "Paused" | `LLM_ENABLED=false`, or the `CLAUDE_CODE_OAUTH_TOKEN` secret is missing. |

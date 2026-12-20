@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>How the outlook works · US Market Outlook</title>
+  <meta name="description" content="How the US Market Outlook reads the market: the six signals it scores, how they add up, where the AI comes in, and how every call is graded.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231d1d1f'/%3E%3Cpath d='M7 21l6-6 4 4 8-9' stroke='%23fff' stroke-width='2.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <script>
+    (function () { try { var q = new URLSearchParams(location.search).get("theme"); var t = q || localStorage.getItem("theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {} })();
+  </script>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="explainer">
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="nav" role="banner">
+    <div class="nav-inner">
+      <a class="brand" href="./" aria-label="US Market Outlook dashboard">
+        <svg aria-hidden="true" viewBox="0 0 32 32" width="22" height="22"><rect width="32" height="32" rx="8" fill="currentColor"/><path d="M7 21l6-6 4 4 8-9" stroke="var(--bg)" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>Market Outlook</span>
+      </a>
+      <nav aria-label="Sections">
+        <ul class="nav-links">
+          <li><a href="./">Dashboard</a></li>
+          <li><a href="#signals">Signals</a></li>
+          <li><a href="#today">Today</a></li>
+          <li><a href="#ai">The AI</a></li>
+          <li><a href="#grading">Grading</a></li>
+          <li><a href="#limits">Limits</a></li>
+        </ul>
+      </nav>
+      <button class="theme-toggle" type="button" aria-label="Switch color theme" title="Switch color theme">
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section class="hero how-hero" aria-labelledby="page-title">
+      <p class="eyebrow">How it works</p>
+      <h1 id="page-title" class="how-title">Two readings of the market.<br>One checks the other.</h1>
+      <p class="how-lede">Every 15 minutes the site collects market data and scores it with a fixed set of simple rules, called the <strong>signal scorecard</strong>. An <strong>AI analyst</strong> then reads the same evidence, plus the news and the economic calendar, and writes an outlook with a confidence level. Both are graded against what the market actually does.</p>
+      <div class="now-strip" id="now-strip" aria-live="polite"></div>
+    </section>
+
+    <!-- 1. The flow -->
+    <section class="section reveal" aria-labelledby="flow-title">
+      <h2 id="flow-title" class="section-title">From market data to a graded call</h2>
+      <p class="section-sub">Five steps, repeated around the clock. Nothing on the site is written by hand.</p>
+      <ol class="flow" aria-label="Steps">
+        <li><span class="flow-k">1</span><strong>Collect</strong><span>Index prices, sector funds, futures, the VIX, Treasury yields, the dollar, oil, gold, crypto, headlines and the release calendar.</span></li>
+        <li><span class="flow-k">2</span><strong>Measure</strong><span>Turn raw prices into readings an analyst would check: trend, momentum, breadth, fear, futures, rates.</span></li>
+        <li><span class="flow-k">3</span><strong>Score</strong><span>Each reading gets a score from −1 to +1 by a fixed rule. They combine into one number from −100 to +100.</span></li>
+        <li><span class="flow-k">4</span><strong>Interpret</strong><span>The AI weighs the scorecard, the underlying data, the news and upcoming events, and explains its view with sources.</span></li>
+        <li><span class="flow-k">5</span><strong>Grade</strong><span>The call made before each day's open is graded against the S&amp;P 500 after the close.</span></li>
+      </ol>
+      <div class="grid two compare">
+        <div class="card">
+          <h3 class="card-title">The signal scorecard</h3>
+          <ul class="ticks">
+            <li>Same rules every time, published below</li>
+            <li>Updates every 15 minutes, day and night</li>
+            <li>Numbers only: no news, no judgement</li>
+            <li>Always available, even if the AI is not</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3 class="card-title">The AI analyst</h3>
+          <ul class="ticks">
+            <li>Reads the scorecard plus about 80 data points</li>
+            <li>Adds context: headlines and scheduled releases</li>
+            <li>Must cite a data point for every claim</li>
+            <li>Re-thinks when markets move, or every 2 to 6 hours</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. The six signals -->
+    <section id="signals" class="section reveal" aria-labelledby="signals-title">
+      <h2 id="signals-title" class="section-title">The six questions it asks</h2>
+      <p class="section-sub">Each question is answered with one to three readings. A reading scores +1 when it fully supports stocks rising, −1 when it fully supports them falling, and 0 when it says nothing either way. Bars show the current score of each question.</p>
+      <div class="qgrid" id="questions"></div>
+    </section>
+
+    <!-- 3. Today, signal by signal -->
+    <section id="today" class="section reveal" aria-labelledby="today-title">
+      <h2 id="today-title" class="section-title">Today's scorecard</h2>
+      <p class="section-sub" id="today-sub">The composite score, and every reading behind it.</p>
+
+      <div class="card">
+        <h3 class="card-title">Composite score <span class="muted">· −100 bearish to +100 bullish</span></h3>
+        <div id="gauge"></div>
+      </div>
+
+      <div class="card chart-card">
+        <h3 class="card-title">What each reading adds or subtracts <span class="muted">· points toward the composite</span></h3>
+        <ul class="legend" aria-label="Legend">
+          <li><span class="mk mk-sq bull" aria-hidden="true"></span>Pushes toward bullish</li>
+          <li><span class="mk mk-sq bear" aria-hidden="true"></span>Pushes toward bearish</li>
+        </ul>
+        <div class="chart" id="factor-chart"></div>
+        <details class="table-view">
+          <summary>Show as table</summary>
+          <div id="factor-table"></div>
+        </details>
+      </div>
+
+      <div class="card chart-card">
+        <h3 class="card-title">How the six questions add up</h3>
+        <p class="caption flush">Start at zero, add each question's points, and you arrive at the composite. Bigger weights mean a question can move the total further.</p>
+        <div class="chart" id="waterfall"></div>
+      </div>
+
+      <div class="card chart-card">
+        <div class="chart-head">
+          <h3 class="card-title">The scorecard over time <span class="muted">· hourly, last 30 days</span></h3>
+          <ul class="legend" aria-label="Legend">
+            <li><span class="mk mk-line" aria-hidden="true"></span>Scorecard</li>
+            <li><span class="mk mk-bullish" aria-hidden="true"></span>AI bullish</li>
+            <li><span class="mk mk-neutral" aria-hidden="true"></span>AI neutral</li>
+            <li><span class="mk mk-bearish" aria-hidden="true"></span>AI bearish</li>
+          </ul>
+        </div>
+        <div class="chart" id="timeline"></div>
+        <details class="table-view">
+          <summary>Show as table</summary>
+          <div id="timeline-table"></div>
+        </details>
+      </div>
+    </section>
+
+    <!-- 4. The AI -->
+    <section id="ai" class="section reveal" aria-labelledby="ai-title">
+      <h2 id="ai-title" class="section-title">Where the AI comes in</h2>
+      <p class="section-sub">Rules are consistent but blind to context. The AI's job is the part an analyst adds: weighing signals that disagree, noticing what the news and the calendar change, and saying it plainly.</p>
+      <div class="grid two">
+        <div class="card">
+          <h3 class="card-title">What it is asked to do</h3>
+          <ul class="ticks">
+            <li>Call the next session bullish, neutral or bearish, with a confidence from 0 to 100</li>
+            <li>Name three to five drivers, the key risks and the upcoming catalysts</li>
+            <li>Point to the data behind every claim; you can open each source on the dashboard</li>
+            <li>Explain itself when it disagrees with the scorecard</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3 class="card-title">The guardrails</h3>
+          <ul class="ticks">
+            <li>It sees only the data on this site: no memory of past prices, no outside tips</li>
+            <li>Every percentage it quotes must match a cited data point, or the answer is rejected</li>
+            <li>A bullish or bearish call must include at least one driver pointing that way</li>
+            <li>If it is unavailable, the last valid outlook stays up, clearly marked as old</li>
+          </ul>
+        </div>
+      </div>
+      <div class="card" id="agree-card">
+        <h3 class="card-title">Right now: does the AI agree with the scorecard?</h3>
+        <div id="agree"></div>
+      </div>
+    </section>
+
+    <!-- 5. Confidence -->
+    <section class="section reveal" aria-labelledby="conf-title">
+      <h2 id="conf-title" class="section-title">Reading the confidence</h2>
+      <p class="section-sub">Confidence is the AI's estimate of how often a call like this one turns out right. It is a probability, not a promise.</p>
+      <div class="grid two">
+        <div class="card">
+          <h3 class="card-title" id="dots-title">What the current confidence means</h3>
+          <div id="dots"></div>
+        </div>
+        <div class="card">
+          <h3 class="card-title">The four bands</h3>
+          <ul class="bands">
+            <li><strong>Below 60%</strong><span>Close to a coin flip. Evidence is mixed.</span></li>
+            <li><strong>60 to 69%</strong><span>A modest lean. More signals point one way than the other.</span></li>
+            <li><strong>70 to 79%</strong><span>A firmer lean. Most signals agree.</span></li>
+            <li><strong>80% and up</strong><span>A strong lean. Rare, and still often wrong on any single day.</span></li>
+          </ul>
+          <p class="caption">A well-calibrated forecaster is right about 7 times in 10 when it says 70%. The calibration chart on the dashboard checks this once enough calls are graded.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. Grading -->
+    <section id="grading" class="section reveal" aria-labelledby="grading-title">
+      <h2 id="grading-title" class="section-title">How every call is graded</h2>
+      <p class="section-sub" id="grading-sub">One call per trading day counts: the last one made before the 9:30 am ET open. After the close it is compared with that day's move in the S&amp;P 500 (SPY).</p>
+      <div class="card chart-card">
+        <h3 class="card-title">The three outcomes</h3>
+        <div class="chart" id="numberline"></div>
+        <p class="caption" id="numberline-caption"></p>
+      </div>
+      <div class="grid two">
+        <div class="card chart-card">
+          <h3 class="card-title">Hit rate <span class="muted">· all graded days</span></h3>
+          <div class="chart" id="hitrates"></div>
+        </div>
+        <div class="card">
+          <h3 class="card-title">Recent days, side by side</h3>
+          <div id="compare-table"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7. Limits -->
+    <section id="limits" class="section reveal" aria-labelledby="limits-title">
+      <h2 id="limits-title" class="section-title">What it can't do</h2>
+      <div class="grid two">
+        <div class="card">
+          <ul class="ticks warn">
+            <li>Single-day moves are mostly noise. Even a good signal will be wrong on many days.</li>
+            <li>It knows nothing that isn't on this site: no earnings call detail, no private information, no article text beyond headlines.</li>
+            <li>The scorecard's rules and weights are judgement calls, kept simple on purpose. They are not fitted to past data.</li>
+          </ul>
+        </div>
+        <div class="card">
+          <ul class="ticks warn">
+            <li>Free data can be delayed by up to 15 minutes, and occasionally a source is missing. Missing readings are skipped, never guessed.</li>
+            <li>It needs months of graded calls before its track record says much.</li>
+            <li>It is informational only. It is not investment advice, and nothing here is a recommendation to buy or sell.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- 8. Glossary -->
+    <section class="section reveal" aria-labelledby="glossary-title">
+      <h2 id="glossary-title" class="section-title">Glossary</h2>
+      <dl class="glossary">
+        <div><dt>200-day / 50-day average</dt><dd>The average closing price over the last 200 or 50 trading days. Being above it is the classic sign of an uptrend.</dd></div>
+        <div><dt>RSI (relative strength index)</dt><dd>A 0 to 100 gauge of recent gains versus losses. Above 70 is "overbought" (stretched up), below 30 "oversold".</dd></div>
+        <div><dt>Breadth</dt><dd>How many stocks or sectors are taking part in a move. Broad moves tend to be sturdier than narrow ones.</dd></div>
+        <div><dt>Equal-weight vs cap-weight</dt><dd>The equal-weight S&amp;P 500 gives every company the same weight, so it tracks the average stock rather than the giants.</dd></div>
+        <div><dt>VIX</dt><dd>The market's "fear gauge": the volatility investors expect over the next month, implied by S&amp;P 500 option prices.</dd></div>
+        <div><dt>Percentile</dt><dd>Where today's reading ranks against the past year. The 90th percentile means higher than 90% of days.</dd></div>
+        <div><dt>Futures</dt><dd>Contracts on the S&amp;P 500 that trade nearly 24 hours a day, so they show sentiment while the stock market is closed.</dd></div>
+        <div><dt>Basis point (bp)</dt><dd>One hundredth of a percentage point. A yield rising from 4.00% to 4.10% is +10 bp.</dd></div>
+        <div><dt>Hit rate</dt><dd>The share of graded calls that turned out right under the rules above.</dd></div>
+        <div><dt>Always-bullish baseline</dt><dd>What you would score by calling "bullish" every day. Stocks rise more often than not, so beating it is the real test.</dd></div>
+      </dl>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+      <p><strong>Informational only. Not investment advice.</strong> Outlooks are generated automatically from public market data, can be wrong, and are never certain.</p>
+      <p><a href="./">Back to the dashboard</a></p>
+    </div>
+  </footer>
+
+  <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
+  <script src="how.js" defer></script>
+</body>
+</html>
