@@ -81,7 +81,7 @@ def fetch(feeds: list[Feed], client: httpx.Client, keywords: list[str],
         except Exception as exc:  # noqa: BLE001
             return feed, [], f"{feed.key}: {type(exc).__name__}"
 
-    with ThreadPoolExecutor(max_workers=6) as pool:
+    with ThreadPoolExecutor(max_workers=10) as pool:
         results = list(pool.map(one, feeds))
     items = [i for _, its, _ in results for i in its]
     errors = [e for _, _, e in results if e]

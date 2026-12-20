@@ -23,18 +23,21 @@
         <svg aria-hidden="true" viewBox="0 0 32 32" width="22" height="22"><rect width="32" height="32" rx="8" fill="currentColor"/><path d="M7 21l6-6 4 4 8-9" stroke="var(--bg)" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
         <span>Market Outlook</span>
       </a>
-      <nav aria-label="Sections">
+      <nav id="site-menu" aria-label="Sections">
         <ul class="nav-links">
           <li><a href="./">Dashboard</a></li>
           <li><a href="#signals">Signals</a></li>
           <li><a href="#today">Today</a></li>
           <li><a href="#ai">The AI</a></li>
           <li><a href="#grading">Grading</a></li>
-          <li><a href="#limits">Limits</a></li>
+          <li><a href="#picks">Stock picks</a></li>
         </ul>
       </nav>
       <button class="theme-toggle" type="button" aria-label="Switch color theme" title="Switch color theme">
         <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z"/></svg>
+      </button>
+      <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="site-menu" aria-label="Open menu">
+        <span class="bars" aria-hidden="true"><span></span><span></span><span></span></span>
       </button>
     </div>
   </header>
@@ -43,7 +46,7 @@
     <section class="hero how-hero" aria-labelledby="page-title">
       <p class="eyebrow">How it works</p>
       <h1 id="page-title" class="how-title">Two readings of the market.<br>One checks the other.</h1>
-      <p class="how-lede">Every 15 minutes the site collects market data and scores it with a fixed set of simple rules, called the <strong>signal scorecard</strong>. An <strong>AI analyst</strong> then reads the same evidence, plus the news and the economic calendar, and writes an outlook with a confidence level. Both are graded against what the market actually does.</p>
+      <p class="how-lede">Every 15 minutes the site collects market data and scores it with a fixed set of simple rules, called the <strong>signal scorecard</strong>. An <strong>AI analyst</strong> then reads the same evidence, plus the news and the economic calendar, writes an outlook with a confidence level, and picks S&amp;P 500 stocks to buy and avoid. Everything is graded against what the market actually does.</p>
       <div class="now-strip" id="now-strip" aria-live="polite"></div>
     </section>
 
@@ -52,11 +55,11 @@
       <h2 id="flow-title" class="section-title">From market data to a graded call</h2>
       <p class="section-sub">Five steps, repeated around the clock. Nothing on the site is written by hand.</p>
       <ol class="flow" aria-label="Steps">
-        <li><span class="flow-k">1</span><strong>Collect</strong><span>Index prices, sector funds, futures, the VIX, Treasury yields, the dollar, oil, gold, crypto, headlines and the release calendar.</span></li>
+        <li><span class="flow-k">1</span><strong>Collect</strong><span>Index prices, sector funds, futures, the VIX, Treasury yields, the dollar, oil, gold, crypto, every S&amp;P 500 stock, analyst targets, headlines from ten news sources and the release calendar.</span></li>
         <li><span class="flow-k">2</span><strong>Measure</strong><span>Turn raw prices into readings an analyst would check: trend, momentum, breadth, fear, futures, rates.</span></li>
         <li><span class="flow-k">3</span><strong>Score</strong><span>Each reading gets a score from −1 to +1 by a fixed rule. They combine into one number from −100 to +100.</span></li>
-        <li><span class="flow-k">4</span><strong>Interpret</strong><span>The AI weighs the scorecard, the underlying data, the news and upcoming events, and explains its view with sources.</span></li>
-        <li><span class="flow-k">5</span><strong>Grade</strong><span>The call made before each day's open is graded against the S&amp;P 500 after the close.</span></li>
+        <li><span class="flow-k">4</span><strong>Interpret</strong><span>The AI weighs the scorecard, the underlying data, the news and upcoming events, explains its view with sources, and picks stocks to buy and avoid.</span></li>
+        <li><span class="flow-k">5</span><strong>Grade</strong><span>The call made before each day's open, and each stock pick, is graded against the S&amp;P 500 after the close.</span></li>
       </ol>
       <div class="grid two compare">
         <div class="card">
@@ -71,7 +74,7 @@
         <div class="card">
           <h3 class="card-title">The AI analyst</h3>
           <ul class="ticks">
-            <li>Reads the scorecard plus about 80 data points</li>
+            <li>Reads the scorecard plus about 150 data points</li>
             <li>Adds context: headlines and scheduled releases</li>
             <li>Must cite a data point for every claim</li>
             <li>Re-thinks when markets move, or every 2 to 6 hours</li>
@@ -207,24 +210,40 @@
       </div>
     </section>
 
-    <!-- 7. Limits -->
-    <section id="limits" class="section reveal" aria-labelledby="limits-title">
-      <h2 id="limits-title" class="section-title">What it can't do</h2>
+    <!-- 7. Stock picks -->
+    <section id="picks" class="section reveal" aria-labelledby="picks-title">
+      <h2 id="picks-title" class="section-title">How the stock picks are made</h2>
+      <p class="section-sub">Only S&amp;P 500 members are ever considered. Four steps, repeated every 15 minutes.</p>
+      <ol class="flow" aria-label="Stock pick steps">
+        <li><span class="flow-k">1</span><strong>Score every stock</strong><span>All S&amp;P 500 members get a stock score from −100 to +100 from five ingredients (below).</span></li>
+        <li><span class="flow-k">2</span><strong>Shortlist</strong><span>The 15 highest scores, the 10 lowest, and the 6 stocks swinging most unusually. Each gets its analyst target, next earnings date and latest headlines.</span></li>
+        <li><span class="flow-k">3</span><strong>Choose</strong><span>The AI picks up to 5 to buy and 5 to avoid from the shortlist, in light of its market outlook, citing the numbers behind each pick.</span></li>
+        <li><span class="flow-k">4</span><strong>Predict and grade</strong><span>A fixed formula sets each pick's predicted close and likely range. After the close, buys are graded on beating the S&amp;P 500 and avoids on trailing it.</span></li>
+      </ol>
       <div class="grid two">
         <div class="card">
-          <ul class="ticks warn">
-            <li>Single-day moves are mostly noise. Even a good signal will be wrong on many days.</li>
-            <li>It knows nothing that isn't on this site: no earnings call detail, no private information, no article text beyond headlines.</li>
-            <li>The scorecard's rules and weights are judgement calls, kept simple on purpose. They are not fitted to past data.</li>
-          </ul>
+          <h3 class="card-title">The stock score</h3>
+          <div class="tbl-wrap"><table class="tbl tbl-text">
+            <caption class="visually-hidden">Stock score ingredients</caption>
+            <thead><tr><th scope="col">Ingredient</th><th scope="col">Weight</th><th scope="col">Full marks when</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Trend</th><td>30%</td><td>Price 10% above its 200-day average and 5% above its 50-day average</td></tr>
+              <tr><th scope="row">3-month momentum</th><td>30%</td><td>15 points ahead of the S&amp;P 500 over 3 months</td></tr>
+              <tr><th scope="row">1-month momentum</th><td>15%</td><td>8 points ahead of the S&amp;P 500 over 1 month</td></tr>
+              <tr><th scope="row">RSI</th><td>15%</td><td>Rising toward 70; above 70 the stock is stretched and the score fades</td></tr>
+              <tr><th scope="row">Volume</th><td>10%</td><td>Trading 2.5 times its usual volume on an up day</td></tr>
+            </tbody>
+          </table></div>
+          <p class="caption">Each ingredient scores between −1 and +1: smaller moves earn partial marks, and moves the other way count against. The weighted total is shown from −100 to +100.</p>
         </div>
         <div class="card">
-          <ul class="ticks warn">
-            <li>Free data can be delayed by up to 15 minutes, and occasionally a source is missing. Missing readings are skipped, never guessed.</li>
-            <li>It needs months of graded calls before its track record says much.</li>
-            <li>It is informational only. It is not investment advice, and nothing here is a recommendation to buy or sell.</li>
-          </ul>
+          <h3 class="card-title">A predicted close, worked through</h3>
+          <div id="pick-example"></div>
         </div>
+      </div>
+      <div class="card">
+        <h3 class="card-title">Today's shortlist</h3>
+        <div id="shortlist"></div>
       </div>
     </section>
 
@@ -240,6 +259,11 @@
         <div><dt>Percentile</dt><dd>Where today's reading ranks against the past year. The 90th percentile means higher than 90% of days.</dd></div>
         <div><dt>Futures</dt><dd>Contracts on the S&amp;P 500 that trade nearly 24 hours a day, so they show sentiment while the stock market is closed.</dd></div>
         <div><dt>Basis point (bp)</dt><dd>One hundredth of a percentage point. A yield rising from 4.00% to 4.10% is +10 bp.</dd></div>
+        <div><dt>Stock score</dt><dd>A −100 to +100 rating of each S&amp;P 500 stock from its trend, momentum against the index, RSI and volume. It ranks stocks; it doesn't predict them on its own.</dd></div>
+        <div><dt>Momentum vs the S&amp;P 500</dt><dd>A stock's return minus the index's return over the same period. +5 points means it did 5 percentage points better.</dd></div>
+        <div><dt>Beta (market sensitivity)</dt><dd>How much a stock tends to move when the S&amp;P 500 moves. 1.5 means it typically moves 1.5% for each 1% move in the index.</dd></div>
+        <div><dt>Typical daily move</dt><dd>How far the stock has usually moved in a day over the past month (one standard deviation). About 2 days in 3 stay within it.</dd></div>
+        <div><dt>Analyst target</dt><dd>The average 12-month price target of the Wall Street analysts covering the stock.</dd></div>
         <div><dt>Hit rate</dt><dd>The share of graded calls that turned out right under the rules above.</dd></div>
         <div><dt>Always-bullish baseline</dt><dd>What you would score by calling "bullish" every day. Stocks rise more often than not, so beating it is the real test.</dd></div>
       </dl>
@@ -248,12 +272,12 @@
 
   <footer class="footer">
     <div class="footer-inner">
-      <p><strong>Informational only. Not investment advice.</strong> Outlooks are generated automatically from public market data, can be wrong, and are never certain.</p>
       <p><a href="./">Back to the dashboard</a></p>
     </div>
   </footer>
 
   <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
+  <script src="nav.js" defer></script>
   <script src="how.js" defer></script>
 </body>
 </html>

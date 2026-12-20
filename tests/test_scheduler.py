@@ -30,6 +30,7 @@ def fake_ingest(monkeypatch, settings):
             raw.daily, raw.last = {}, {}
         return raw
     monkeypatch.setattr(run_mod, "ingest", _ingest)
+    monkeypatch.setattr(run_mod.stocks, "screen", lambda *a, **k: None)  # stock picks are tested separately
     return holder
 
 

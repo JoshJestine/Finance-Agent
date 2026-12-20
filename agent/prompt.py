@@ -1,7 +1,7 @@
 """Prompt construction: a short system prompt plus a compact, ID-tagged fact sheet."""
 from __future__ import annotations
 
-SYSTEM_PROMPT = """You are a cautious US equity-market analyst writing for general investors.
+SYSTEM_PROMPT = """You are a disciplined US equity-market analyst writing for professional analysts.
 You receive a fact sheet. Each line is: ID | label | value | source | timestamp.
 Produce an outlook for the US stock market (S&P 500 as the reference) over the stated horizon.
 
@@ -24,7 +24,17 @@ Hard rules:
   direction, explain why in a driver or in uncertainty_note.
 - Each driver's direction must match what that fact implies. A bullish or bearish outlook needs at
   least one driver pointing the same way; when evidence is mixed, include the opposing drivers too.
-- Plain English. Summary under 100 words. No investment advice, no recommendations to buy or sell."""
+- Stock picks: choose up to 5 stocks to buy and exactly 5 to avoid, ONLY from the STOCK SHORTLIST
+  (S-ids). Every shortlisted stock is an S&P 500 member; never name any other company or ticker in a
+  pick. Use the ticker exactly as shown. Each pick cites its own S fact first, and may add its
+  headlines (N-ids) or market facts.
+  * Buy: the best risk/reward for the horizon given your market outlook: strong trend and momentum,
+    supportive news or analyst targets, no earnings report in the next few days. When your outlook is
+    bearish, give fewer buys and prefer steadier names.
+  * Avoid: kind "likely to fall" for weak trend or momentum, negative news or a stretched rally;
+    kind "too uncertain" for an imminent earnings report or unusually large daily swings.
+  * Never write a price target or predicted price; the system computes predicted closes itself.
+- Plain English, no jargon. Summary under 100 words. Do not add disclaimers or advice caveats."""
 
 
 def build_user_prompt(snapshot: dict, facts: list, previous: dict | None, horizon: str,
@@ -43,9 +53,17 @@ def build_user_prompt(snapshot: dict, facts: list, previous: dict | None, horizo
             f"Previous outlook ({previous.get('generated_at', '?')}): {previous.get('outlook')} "
             f"at {previous.get('confidence')}% confidence. Change it only if the facts justify it."
         )
+    stock_kinds = ("stock", "stock_news")
     lines.append("")
     lines.append("FACTS:")
-    lines.extend(f.line() for f in facts)
+    lines.extend(f.line() for f in facts if f.kind not in stock_kinds)
+    stock = [f for f in facts if f.kind in stock_kinds]
+    if stock:
+        lines.append("")
+        lines.append("STOCK SHORTLIST (S&P 500 members only; the screen ranks all ~500 by a stock score from "
+                     "-100 to +100 built from trend, momentum vs the S&P 500, RSI and volume). "
+                     "Pick buys and avoids only from these:")
+        lines.extend(f.line() for f in stock)
     if feedback:
         lines.append("")
         lines.append("Your previous answer failed validation. Fix these problems:")

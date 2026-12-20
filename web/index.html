@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>US Market Outlook</title>
-  <meta name="description" content="An autonomous, sourced outlook on the US stock market, refreshed every 15 minutes. Informational only; not investment advice.">
+  <meta name="description" content="A sourced outlook on the US stock market and S&amp;P 500 stocks to buy and avoid, refreshed every 15 minutes.">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
@@ -24,9 +24,10 @@
         <svg aria-hidden="true" viewBox="0 0 32 32" width="22" height="22"><rect width="32" height="32" rx="8" fill="currentColor"/><path d="M7 21l6-6 4 4 8-9" stroke="var(--bg)" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
         <span>Market Outlook</span>
       </a>
-      <nav aria-label="Sections">
+      <nav id="site-menu" aria-label="Sections">
         <ul class="nav-links">
           <li><a href="#outlook">Outlook</a></li>
+          <li><a href="#picks">Stock picks</a></li>
           <li><a href="#model">Model</a></li>
           <li><a href="#markets">Markets</a></li>
           <li><a href="#history">Track record</a></li>
@@ -37,6 +38,9 @@
       </nav>
       <button class="theme-toggle" type="button" aria-label="Switch color theme" title="Switch color theme">
         <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z"/></svg>
+      </button>
+      <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="site-menu" aria-label="Open menu">
+        <span class="bars" aria-hidden="true"><span></span><span></span><span></span></span>
       </button>
     </div>
   </header>
@@ -65,17 +69,37 @@
       <p class="uncertainty" id="uncertainty"></p>
     </section>
 
+    <section id="picks" class="section reveal" aria-labelledby="picks-title">
+      <h2 id="picks-title" class="section-title">Stocks to buy and avoid</h2>
+      <p class="section-sub" id="picks-sub">S&amp;P 500 stocks only. Select a ticker to open it on Yahoo Finance.</p>
+      <div class="grid two picks-grid">
+        <div class="card">
+          <h3 class="card-title"><span class="glyph bullish" aria-hidden="true">▲</span> Buy <span class="muted" id="buy-count"></span></h3>
+          <ol class="picks" id="buy-list"></ol>
+        </div>
+        <div class="card">
+          <h3 class="card-title"><span class="glyph bearish" aria-hidden="true">▼</span> Avoid <span class="muted" id="avoid-count"></span></h3>
+          <ol class="picks" id="avoid-list"></ol>
+        </div>
+      </div>
+      <p class="caption" id="picks-key"></p>
+      <div class="card">
+        <h3 class="card-title">How the picks have done</h3>
+        <div id="picks-record"></div>
+      </div>
+    </section>
+
     <section id="model" class="section reveal" aria-labelledby="model-title">
       <h2 id="model-title" class="section-title">How the model made this call</h2>
-      <p class="section-sub">Python collects the data and computes every number. An AI model then reads that numbered fact sheet, weighs it, and must cite a fact for every claim. Nothing here is typed by a person. <a href="how-it-works.html">See how it works, with charts →</a></p>
+      <p class="section-sub">The system gathers the data and computes every number. The AI then weighs the evidence and must back every claim with a data point shown here. <a href="how-it-works.html">See how it works, with charts →</a></p>
 
       <div class="card">
-        <h3 class="card-title">Balance of evidence <span class="muted">· the drivers the model named</span></h3>
+        <h3 class="card-title">Balance of evidence <span class="muted">· the reasons the AI gave</span></h3>
         <div id="balance"></div>
       </div>
 
       <div class="card" id="sc-card" hidden>
-        <h3 class="card-title">Cross-check: the signal scorecard <span class="muted">· simple published rules, updated every 15 minutes</span></h3>
+        <h3 class="card-title">Cross-check: the signal scorecard <span class="muted">· fixed rules, updated every 15 minutes</span></h3>
         <div id="sc-body"></div>
       </div>
 
@@ -93,14 +117,14 @@
       </div>
 
       <div class="card">
-        <h3 class="card-title">From raw data to outlook</h3>
+        <h3 class="card-title">From market data to outlook</h3>
         <ol class="pipeline" id="pipeline"></ol>
       </div>
     </section>
 
     <section class="section reveal" aria-labelledby="drivers-title">
       <h2 id="drivers-title" class="section-title">What's driving it</h2>
-      <p class="section-sub">Every claim links to the data point behind it. Select a source chip to see the value and when it was observed.</p>
+      <p class="section-sub">Select a source under any reason to see the number behind it and when it was recorded.</p>
       <ol class="cards drivers" id="drivers"></ol>
     </section>
 
@@ -182,19 +206,19 @@
 
     <section id="sources" class="section reveal" aria-labelledby="sources-title">
       <h2 id="sources-title" class="section-title">Sources</h2>
-      <p class="section-sub">Where each number comes from, its licence terms, and the claims in the current outlook that rely on it.</p>
+      <p class="section-sub">Where each number comes from, and which parts of the current outlook rely on it.</p>
       <div class="cards sources" id="sources-list"></div>
     </section>
 
     <section id="health" class="section reveal" aria-labelledby="health-title">
-      <h2 id="health-title" class="section-title">Agent status</h2>
+      <h2 id="health-title" class="section-title">System status</h2>
       <div class="grid stats" id="health-stats"></div>
       <div class="card">
-        <h3 class="card-title">Data freshness by source</h3>
+        <h3 class="card-title">Data sources</h3>
         <div id="freshness"></div>
       </div>
       <div class="card">
-        <h3 class="card-title">Recent runs</h3>
+        <h3 class="card-title">Recent updates <span class="muted">· one square per 15-minute update</span></h3>
         <div class="runs" id="runs" role="list"></div>
       </div>
     </section>
@@ -202,13 +226,13 @@
 
   <footer class="footer">
     <div class="footer-inner">
-      <p><strong>Informational only. Not investment advice.</strong> Outlooks are generated automatically by an AI model from the data shown, can be wrong, and are never certain. Confidence reflects the model's calibrated uncertainty, not a guarantee.</p>
-      <p>Market data via Yahoo Finance (unofficial), U.S. Treasury, EIA and FRED. This product uses the FRED® API but is not endorsed or certified by the Federal Reserve Bank of St. Louis. Crypto data provided by <a href="https://www.coingecko.com" rel="noopener">CoinGecko</a>. Headlines belong to their publishers and link to the original articles.</p>
+      <p>Market and stock data via Yahoo Finance, U.S. Treasury, EIA and FRED; S&amp;P 500 member list from the open datasets project. This product uses the FRED® API but is not endorsed or certified by the Federal Reserve Bank of St. Louis. Crypto data provided by <a href="https://www.coingecko.com" rel="noopener">CoinGecko</a>. Headlines belong to their publishers and link to the original articles.</p>
       <p class="muted" id="footer-build"></p>
     </div>
   </footer>
 
   <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
+  <script src="nav.js" defer></script>
   <script src="app.js" defer></script>
 </body>
 </html>

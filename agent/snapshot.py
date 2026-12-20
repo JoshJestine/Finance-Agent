@@ -32,7 +32,7 @@ class Fact:
     url: str
     as_of: str | None
     live: bool = False
-    kind: str = "data"         # data | indicator | headline | event
+    kind: str = "data"         # data | indicator | headline | event | stock | stock_news
 
     def line(self) -> str:
         ts = (self.as_of or "")[:16]
@@ -42,7 +42,7 @@ class Fact:
 @dataclass
 class FactRegistry:
     facts: list[Fact] = field(default_factory=list)
-    _counters: dict[str, int] = field(default_factory=lambda: {"F": 0, "N": 0, "E": 0})
+    _counters: dict[str, int] = field(default_factory=lambda: {"F": 0, "N": 0, "E": 0, "S": 0})
 
     def add(self, prefix: str, **kw) -> Fact:
         self._counters[prefix] += 1

@@ -42,8 +42,32 @@ def consistency_problems(outlook: Outlook) -> list[str]:
     return problems
 
 
+def pick_problems(outlook: Outlook, shortlist: dict[str, dict] | None) -> list[str]:
+    """Picks must come from the S&P 500 shortlist, cite their own stock fact, and not repeat."""
+    if not shortlist:
+        return [] if not (outlook.buy or outlook.avoid) else ["no stock shortlist this run: leave buy and avoid empty"]
+    problems = []
+    if not outlook.buy:
+        problems.append("give at least 1 and at most 5 buy picks from the stock shortlist")
+    if len(outlook.avoid) != 5:
+        problems.append(f"give exactly 5 avoid picks (got {len(outlook.avoid)})")
+    seen = set()
+    for side, picks in (("buy", outlook.buy), ("avoid", outlook.avoid)):
+        for p in picks:
+            row = shortlist.get(p.ticker.upper())
+            if not row:
+                problems.append(f"{side} pick {p.ticker} is not in the stock shortlist; use only shortlisted S&P 500 tickers")
+                continue
+            if row["ticker"] in seen:
+                problems.append(f"{p.ticker} appears more than once across buy and avoid")
+            seen.add(row["ticker"])
+            if row.get("fact_id") and row["fact_id"] not in p.fact_ids:
+                problems.append(f"{side} pick {p.ticker} must cite its own stock fact {row['fact_id']}")
+    return problems
+
+
 def generate(snapshot: dict, reg: FactRegistry, previous: dict | None, env: Env, settings: Settings,
-             caller=call_claude) -> AnalysisResult:
+             caller=call_claude, shortlist: dict[str, dict] | None = None) -> AnalysisResult:
     """Call the model, validate schema + citations, retry once with feedback. Raises LLMError."""
     horizon = horizon_for(snapshot["session"]["state"])
     schema = json_schema()
@@ -61,7 +85,8 @@ def generate(snapshot: dict, reg: FactRegistry, previous: dict | None, env: Env,
             feedback = _validation_messages(exc)
         else:
             outlook, repairs = citations.repair(outlook, reg)
-            feedback = citations.validate(outlook, reg) + consistency_problems(outlook)
+            feedback = (citations.validate(outlook, reg) + consistency_problems(outlook)
+                        + pick_problems(outlook, shortlist))
             if not feedback:
                 meta = {**res.meta, "attempts": attempt, "input_tokens": total_in, "output_tokens": total_out,
                         "duration_ms": total_ms or None, "citation_repairs": len(repairs)}
@@ -73,7 +98,7 @@ def generate(snapshot: dict, reg: FactRegistry, previous: dict | None, env: Env,
 # --- deterministic stand-in for local dry runs and tests ---------------------------------
 
 def fake_generate(snapshot: dict, reg: FactRegistry, previous: dict | None, env: Env,
-                  settings: Settings) -> AnalysisResult:
+                  settings: Settings, shortlist: dict[str, dict] | None = None) -> AnalysisResult:
     """Rule-based outlook built only from registry facts. Used with --fake-llm; never published as AI output."""
     by_label = {f.label: f for f in reg.facts}
 
@@ -109,5 +134,14 @@ def fake_generate(snapshot: dict, reg: FactRegistry, previous: dict | None, env:
         "summary_fact_ids": [picks[0].id],
         "uncertainty_note": "Dry-run placeholder; not produced by the model and not a forecast.",
     }
+    rows = list({r["ticker"]: r for r in (shortlist or {}).values()}.values())
+    strong = [r for r in rows if r["role"] == "strong"][:3]
+    other = [r for r in rows if r["role"] != "strong"][:5]
+    if strong and len(other) == 5:
+        data["buy"] = [{"ticker": r["ticker"], "reason": f"Highest stock score on the screen ({r['score']:+d}).",
+                        "fact_ids": [r["fact_id"]]} for r in strong]
+        data["avoid"] = [{"ticker": r["ticker"], "reason": "Weak or unusually volatile on the screen.",
+                          "kind": "too uncertain" if r["role"] == "volatile" else "likely to fall",
+                          "fact_ids": [r["fact_id"]]} for r in other]
     o = Outlook.model_validate(data)
     return AnalysisResult(o, citations.resolve(o, reg, settings), {"model": "fake-rule-based", "attempts": 1})

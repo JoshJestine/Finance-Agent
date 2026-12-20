@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
 
-_ID_RE = re.compile(r"^[FNE]\d{1,3}$")
+_ID_RE = re.compile(r"^[FNES]\d{1,3}$")
 
 
 def _check_ids(ids: list[str]) -> list[str]:
@@ -40,6 +40,16 @@ class Catalyst(_Strict):
     fact_ids: FactIds = Field(min_length=1, max_length=3)
 
 
+class BuyPick(_Strict):
+    ticker: str = Field(pattern=r"^[A-Z][A-Z0-9.\-]{0,6}$", description="Ticker exactly as shown in the stock shortlist.")
+    reason: str = Field(min_length=10, max_length=240, description="One or two plain sentences on why, citing numbers only from the referenced facts.")
+    fact_ids: FactIds = Field(min_length=1, max_length=4)
+
+
+class AvoidPick(BuyPick):
+    kind: Literal["likely to fall", "too uncertain"]
+
+
 class Outlook(_Strict):
     outlook: Literal["bullish", "neutral", "bearish"]
     confidence: int = Field(ge=0, le=100, description="Calibrated probability-style confidence; 50 means a coin flip.")
@@ -50,6 +60,8 @@ class Outlook(_Strict):
     summary: str = Field(min_length=20, max_length=800, description="Plain-English summary under 100 words.")
     summary_fact_ids: FactIds = Field(min_length=1, max_length=12)
     uncertainty_note: str = Field(min_length=10, max_length=240)
+    buy: list[BuyPick] = Field(default_factory=list, max_length=5, description="Up to 5 stocks to buy, from the stock shortlist.")
+    avoid: list[AvoidPick] = Field(default_factory=list, max_length=5, description="Exactly 5 stocks to avoid, from the stock shortlist.")
 
     @field_validator("summary")
     @classmethod
@@ -61,7 +73,7 @@ class Outlook(_Strict):
 
     def all_fact_ids(self) -> set[str]:
         ids = set(self.summary_fact_ids)
-        for group in (self.drivers, self.risks, self.catalysts):
+        for group in (self.drivers, self.risks, self.catalysts, self.buy, self.avoid):
             for item in group:
                 ids.update(item.fact_ids)
         return ids

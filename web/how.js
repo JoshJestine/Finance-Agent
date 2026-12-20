@@ -95,14 +95,14 @@
   }
   let D = null;
   async function load() {
-    const [card, latest, accuracy, history] = await Promise.all(
-      ["scorecard.json", "latest.json", "accuracy.json", "history.json"].map(getJSON));
-    D = { card, latest, accuracy, history };
+    const [card, latest, accuracy, history, stocks] = await Promise.all(
+      ["scorecard.json", "latest.json", "accuracy.json", "history.json", "stocks.json"].map(getJSON));
+    D = { card, latest, accuracy, history, stocks };
     render();
   }
   function render() {
     if (!D) return;
-    const { card, latest, accuracy } = D;
+    const { card, latest, accuracy, stocks } = D;
     renderNow(card, latest);
     renderQuestions(card);
     renderGauge(card);
@@ -114,6 +114,8 @@
     renderNumberLine(latest, accuracy);
     renderHitRates(accuracy);
     renderCompare(accuracy);
+    renderPickExample(stocks, latest);
+    renderShortlist(stocks);
   }
   const empty = (el, text) => clear(el).append(h("p", { class: "empty", text }));
 
@@ -443,6 +445,52 @@
         h("td", { text: r.return_pct == null ? "—" : fmtPct(r.return_pct) }),
         h("td", { text: res(r.ai) }),
         h("td", { text: res(r.scorecard) })))))));
+  }
+
+  // ---------- stock picks ----------
+  const money = (v) => (v == null ? "—" : "$" + new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(v));
+  const yahoo = (t) => `https://finance.yahoo.com/quote/${encodeURIComponent(String(t).replace(".", "-"))}`;
+  function renderPickExample(stocks, latest) {
+    const box = $("pick-example");
+    if (!box) return;
+    const ai = latest && latest.picks, sc = stocks && stocks.screen_picks;
+    const set = ai && (!sc || ai.target_session >= sc.target_session) ? ai : sc;
+    const p = set && (set.buy || [])[0];
+    if (!p || p.beta == null) return empty(box, "The worked example appears with the next set of picks.");
+    const m = set.market_move_pct || 0, frac = set.session_fraction_left ?? 1;
+    const own = (Math.max(Math.abs(p.score), 30) / 100) * 0.25 * (p.typical_move || 0);
+    const steps = [
+      ["Start from the price", `${p.ticker} at ${money(p.base)}`],
+      ["Expected S&P 500 move", `${fmtPct(m)}, from the ${ai && set === ai ? "AI's outlook" : "signal scorecard"} (a 100% confident call would mean ±1%)`],
+      ["Times its market sensitivity", `beta ${p.beta.toFixed(2)} → ${fmtPct(p.beta * m)}`],
+      ["Plus the pick's own call", `${p.side === "buy" ? "up" : p.kind === "too uncertain" ? "no lean" : "down"}: a quarter of its typical ${(p.typical_move || 0).toFixed(2)}% daily move, scaled by how strong its score is (${signed(p.score)}) → ${fmtPct(p.own_move_pct ?? own)}`],
+      ...(frac < 0.99 ? [["Scaled to the time left today", `${Math.round(frac * 100)}% of the session remains`]] : []),
+      ["Predicted close", `${fmtPct(p.expected_pct)} → ${money(p.predicted)}`],
+      ["Likely range", `± one typical daily move (${(p.range_pct || 0).toFixed(2)}%): ${money(p.low)} to ${money(p.high)}`],
+    ];
+    clear(box).append(
+      h("dl", { class: "glossary steps" }, ...steps.map(([k, v]) => h("div", {}, h("dt", { text: k }), h("dd", { text: v })))),
+      h("p", { class: "caption", text: "The AI chooses which stocks to pick; it never sets the price. About 2 closes in 3 should land inside the likely range, and the dashboard tracks whether they do." }));
+  }
+  function renderShortlist(stocks) {
+    const box = $("shortlist");
+    if (!box) return;
+    const rows = (stocks && stocks.shortlist) || [];
+    if (!rows.length) return empty(box, "The shortlist appears after the next update.");
+    const ROLE = { strong: "Strongest", weak: "Weakest", volatile: "Unusually volatile" };
+    clear(box).append(
+      h("p", { class: "caption", text: `${stocks.scored} S&P 500 stocks scored; prices ${stocks.live ? "live" : "as of the last close"}. The AI picks only from this list.` }),
+      h("div", { class: "tbl-wrap" }, h("table", { class: "tbl" },
+        h("caption", { class: "visually-hidden", text: "Today's stock shortlist" }),
+        h("thead", {}, h("tr", {}, ...["Stock", "Group", "Score", "3 mo vs S&P", "vs 200-day", "Analyst target", "Next earnings"].map((t) => h("th", { scope: "col", text: t })))),
+        h("tbody", {}, ...rows.map((r) => h("tr", {},
+          h("td", {}, h("a", { href: yahoo(r.ticker), target: "_blank", rel: "noopener", text: r.ticker }), h("span", { class: "muted", text: " " + r.name })),
+          h("td", { text: ROLE[r.role] || r.role }),
+          h("td", { text: signed(r.score) }),
+          h("td", { text: fmtPct(r.rs_3m, 1) }),
+          h("td", { text: fmtPct(r.vs_200d, 1) }),
+          h("td", { text: r.target_upside == null ? "—" : fmtPct(r.target_upside, 1) }),
+          h("td", { text: r.earnings ? dayFmt.format(parse(r.earnings)) : "—" })))))));
   }
 
   // ---------- theme + motion ----------

@@ -97,7 +97,7 @@ jobs:
           mkdir -p _site/data
           cp -r web/* _site/
           touch _site/.nojekyll
-          for f in latest snapshot health history accuracy scorecard; do
+          for f in latest snapshot health history accuracy scorecard stocks; do
             [ -f "data/$f.json" ] && cp "data/$f.json" _site/data/ || true
           done
           ls -la _site _site/data

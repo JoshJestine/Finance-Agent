@@ -35,6 +35,15 @@ scorecard:
   strong: 40                   # beyond +/-40 reads "bullish"/"bearish" rather than "leans"
   weights: {trend: 0.25, momentum: 0.15, breadth: 0.20, volatility: 0.20, futures: 0.10, macro: 0.10}
 
+# S&P 500 stock picks (see agent/stocks.py). Only S&P 500 members are ever screened or picked.
+stocks:
+  enabled: true
+  buy_candidates: 15           # strongest names by stock score, sent to the AI as candidates
+  weak_candidates: 10          # weakest names, candidates for "avoid"
+  uncertain_candidates: 6      # most unusually volatile names, candidates for "avoid: too uncertain"
+  headlines_per_stock: 2
+  max_market_move_pct: 1.0     # S&P move assumed at 100% outlook confidence when predicting closes
+
 retention:
   outlook_history_days: 365
   health_runs: 50
@@ -82,6 +91,11 @@ rss_feeds:
   - {key: cnbc,  name: "CNBC",             url: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100003114", tier: 2}
   - {key: cnbc_econ, name: "CNBC Economy", url: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=20910258", tier: 2}
   - {key: marketwatch, name: "MarketWatch", url: "https://feeds.content.dowjones.io/public/rss/mw_topstories", tier: 2}
+  - {key: wsj_markets, name: "WSJ Markets", url: "https://feeds.a.dj.com/rss/RSSMarketsMain.xml", tier: 2}
+  - {key: seeking_alpha, name: "Seeking Alpha", url: "https://seekingalpha.com/market_currents.xml", tier: 2}
+  - {key: investing, name: "Investing.com", url: "https://www.investing.com/rss/news_25.rss", tier: 2}
+  - {key: cnbc_earnings, name: "CNBC Earnings", url: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=15839135", tier: 2}
+  - {key: cnbc_finance, name: "CNBC Finance", url: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000664", tier: 2}
 
 # Headlines containing these words count as market-moving for the materiality gate.
 # Kept to macro/market-wide terms: each new match can trigger a model call.
@@ -131,6 +145,16 @@ sources:
     name: "Economic calendar (Fed, BLS, BEA schedules)"
     url: "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
     license: "Compiled from official U.S. government release schedules (public domain)."
+    public_display: true
+  sp500:
+    name: "S&P 500 member list"
+    url: "https://github.com/datasets/s-and-p-500-companies"
+    license: "Open data (ODC-PDDL), refreshed weekly; a bundled copy is used if it can't be reached."
+    public_display: true
+  stocks:
+    name: "Yahoo Finance stock data, analyst targets and earnings dates (via yfinance)"
+    url: "https://finance.yahoo.com"
+    license: "Unofficial access; the owner of this site accepts Yahoo's terms risk."
     public_display: true
   indicators:
     name: "Agent-computed indicators"

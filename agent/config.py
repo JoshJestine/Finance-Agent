@@ -72,6 +72,16 @@ class ScorecardSettings(BaseModel):
         "trend": 0.25, "momentum": 0.15, "breadth": 0.20, "volatility": 0.20, "futures": 0.10, "macro": 0.10})
 
 
+class StockSettings(BaseModel):
+    enabled: bool = True
+    buy_candidates: int = 15        # strongest names by stock score sent to the AI
+    weak_candidates: int = 10       # weakest names
+    uncertain_candidates: int = 6   # most unusually volatile names not already listed
+    headlines_per_stock: int = 2
+    max_market_move_pct: float = 1.0   # expected S&P move at 100% confidence, for predicted closes
+    universe_url: str = "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/main/data/constituents.csv"
+
+
 class Retention(BaseModel):
     outlook_history_days: int = 365
     health_runs: int = 50
@@ -86,6 +96,7 @@ class Settings(BaseModel):
     gate: GateSettings = Field(default_factory=GateSettings)
     scoring: ScoringSettings = Field(default_factory=ScoringSettings)
     scorecard: ScorecardSettings = Field(default_factory=ScorecardSettings)
+    stocks: StockSettings = Field(default_factory=StockSettings)
     retention: Retention = Field(default_factory=Retention)
     instruments: list[Instrument] = Field(default_factory=list)
     rss_feeds: list[Feed] = Field(default_factory=list)

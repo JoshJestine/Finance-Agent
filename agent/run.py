@@ -11,7 +11,7 @@ import traceback
 from datetime import datetime, timezone
 from typing import Callable
 
-from agent import __version__, gate, scorecard, scoring
+from agent import __version__, gate, scorecard, scoring, stocks
 from agent.analysis import AnalysisResult, fake_generate, generate
 from agent.config import Env, Settings, get_settings
 from agent.ingest import RawData, ingest
@@ -105,9 +105,47 @@ def _publish_scorecard(store: Store, card: dict, now: datetime, settings: Settin
     store.write("scorecard.json", {**card, "history": [r for r in rows if recent(r)]})
 
 
+def _ai_picks(result: AnalysisResult, lookup: dict | None, session, now: datetime, settings: Settings) -> dict | None:
+    """The AI's picks with the system's predicted close and likely range for each."""
+    o = result.outlook
+    if not lookup or not (o.buy or o.avoid):
+        return None
+    mkt = stocks.market_move(o.outlook, o.confidence, settings)
+    frac = stocks.session_fraction_left(session, now)
+
+    def rec(p: dict, side: str) -> dict:
+        return stocks.pick_record(lookup[p["ticker"].upper()], side, p["reason"], mkt, frac,
+                                  p.get("kind"), p.get("citations"))
+    return {"source": "ai", "made_at": utcnow_iso(now), "target_session": target_session_for_prediction(now),
+            "market_move_pct": round(mkt, 2), "session_fraction_left": round(frac, 2),
+            "buy": [rec(p, "buy") for p in result.resolved.get("buy") or []],
+            "avoid": [rec(p, "avoid") for p in result.resolved.get("avoid") or []]}
+
+
+def _publish_stocks(store: Store, screen, card: dict | None, session, now: datetime, settings: Settings) -> None:
+    """stocks.json: the screen's own rule-based picks (shown when no current AI picks exist),
+    live prices for every S&P 500 member, and the picks' track record."""
+    mkt = (card["composite"] / 100 * settings.stocks.max_market_move_pct) if card else 0.0
+    frac = stocks.session_fraction_left(session, now)
+    store.write("stocks.json", {
+        "generated_at": utcnow_iso(now), "as_of": screen.as_of, "live": screen.live,
+        "universe_count": len(screen.universe), "scored": int(len(screen.metrics) - (stocks.BENCH in screen.metrics.index)),
+        "sp500": screen.bench,
+        "screen_picks": {"source": "screen", "made_at": utcnow_iso(now), "target_session": target_session_for_prediction(now),
+                         "market_move_pct": round(mkt, 2), "session_fraction_left": round(frac, 2),
+                         **stocks.screen_picks(screen, mkt, frac)},
+        "shortlist": [{k: r.get(k) for k in ("ticker", "name", "sector", "role", "score", "price", "day_pct", "rs_3m",
+                                             "vs_200d", "rsi", "unusual_vol", "target_upside", "earnings")}
+                      for r in screen.shortlist],
+        "weights": stocks.WEIGHTS,
+        "quotes": stocks.quotes(screen),
+        "record": stocks.picks_summary(store),
+    })
+
+
 def run(now: datetime | None = None, *, force: bool = False, fake_llm: bool = False,
         retry_model: bool = False, settings: Settings | None = None, env: Env | None = None,
-        yahoo_downloader=None, llm_caller: Callable | None = None) -> dict:
+        yahoo_downloader=None, llm_caller: Callable | None = None, screener: Callable | None = None) -> dict:
     now = now or datetime.now(timezone.utc)
     settings = settings or get_settings()
     env = env or Env.from_environ(settings)
@@ -139,6 +177,18 @@ def run(now: datetime | None = None, *, force: bool = False, fake_llm: bool = Fa
         card = scorecard.compute(snapshot, settings) if market_ok else None
         if card:
             scorecard.add_facts(card, reg)
+        screen = None
+        if market_ok and settings.stocks.enabled:
+            try:
+                screen = (screener or stocks.screen)(settings, store, session, now)
+            except Exception as exc:  # noqa: BLE001 - picks are an add-on; the outlook still runs
+                run_rec["stocks_error"] = redact(f"{type(exc).__name__}: {exc}")[:200]
+                log(logger, logging.WARNING, "stock screen failed", error=run_rec["stocks_error"])
+            if screen:
+                raw.results.update(screen.results)
+                if screen.shortlist:
+                    stocks.add_facts(screen, reg, settings)
+        lookup = screen.lookup() if screen and screen.shortlist else None
         failed = [k for k, r in raw.results.items() if r.status == "failed"]
         if failed:
             run_rec["status"] = "degraded"
@@ -169,9 +219,9 @@ def run(now: datetime | None = None, *, force: bool = False, fake_llm: bool = Fa
                          "generated_at": latest["generated_at"]} if has_outlook else None)
             try:
                 if fake_llm:
-                    result = fake_generate(snapshot, reg, previous, env, settings)
+                    result = fake_generate(snapshot, reg, previous, env, settings, shortlist=lookup)
                 else:
-                    result = generate(snapshot, reg, previous, env, settings,
+                    result = generate(snapshot, reg, previous, env, settings, shortlist=lookup,
                                       **({"caller": llm_caller} if llm_caller else {}))
             except LLMError as exc:
                 gate.register_failure(state, exc.kind, str(exc), now, settings)
@@ -189,8 +239,13 @@ def run(now: datetime | None = None, *, force: bool = False, fake_llm: bool = Fa
                                                              "confidence": result.outlook.confidence},
                                                      now, result.meta.get("model") or "")
                             if not fake_llm else None)
+                picks = _ai_picks(result, lookup, session, now, settings)
+                if picks and not fake_llm:
+                    stocks.record_picks(store, picks, picks["target_session"], now, "ai")
+                resolved = {k: v for k, v in result.resolved.items() if k not in ("buy", "avoid")}
                 latest = {
-                    **result.resolved,
+                    **resolved,
+                    "picks": picks,
                     "generated_at": utcnow_iso(now),
                     "model": result.meta.get("model"),
                     "is_placeholder": fake_llm,
@@ -199,7 +254,6 @@ def run(now: datetime | None = None, *, force: bool = False, fake_llm: bool = Fa
                     "model_status": {"available": True},
                     "facts": reg.to_list(),
                     "sources": _sources_registry(settings),
-                    "disclaimer": "Informational only; not investment advice. Outlooks are probabilistic and often wrong.",
                     "last_checked_at": utcnow_iso(now),
                     "last_check_reason": reason,
                     "generation": _generation(result, reg, reason, session.state, previous, official,
@@ -224,6 +278,9 @@ def run(now: datetime | None = None, *, force: bool = False, fake_llm: bool = Fa
         store.write("accuracy.json", accuracy)
         if card:
             run_rec["scorecard"] = {"composite": card["composite"], "direction": card["direction"]}
+        if screen and screen.shortlist:
+            run_rec["picks_scored"] = stocks.score_picks(store, screen.closes, now)
+            _publish_stocks(store, screen, card, session, now, settings)
 
         # The run itself can succeed while the model is locked out: report that as degraded so it is
         # visible in the status panel and the Actions log, not hidden behind a green run.

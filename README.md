@@ -1,13 +1,11 @@
 # US Market Outlook Agent
 
-An autonomous agent that runs every 15 minutes, 24/7. Each run it collects free US market data, asks Claude
-(Haiku) for a short outlook, and publishes the result to a public dashboard. Every claim on the dashboard
-links to the data point behind it.
+An autonomous agent that runs every 15 minutes, 24/7. Each run it collects free US market data, screens all
+S&P 500 stocks, asks Claude (Haiku) for a short outlook plus up to 5 stocks to buy and 5 to avoid, and
+publishes the result to a public dashboard. Every claim links to the data point behind it, and every call
+and pick is graded after the close.
 
 **Live site:** https://joshjestine.github.io/Finance-Agent/
-
-> Informational only; not investment advice. Outlooks are probabilistic, often wrong, and always
-> shown with their confidence and uncertainty. The track record is scored honestly against SPY.
 
 ## How it works
 
@@ -19,9 +17,11 @@ heartbeat.yml dispatches at :07/:22/:37/:52 (agent.yml cron as backup)  ← conc
           (retries with backoff; Stooq fallback; a failing source never breaks the run)
        3. Indicators: returns, MAs, RSI, breadth, curve spreads, VIX percentile; each one a citable fact (F/N/E ids)
           Signal scorecard: 12 readings in 6 groups -> one composite (-100..+100), also citable facts
+          Stock screen: every S&P 500 member scored; 31-name shortlist with analyst targets, earnings, headlines (S ids)
        4. Materiality gate: the model is called only if something changed or the outlook is too old
        5. claude -p --model haiku --json-schema …  → Pydantic validation + citation check (1 retry)
-       6. Grade the AI's and the scorecard's pre-open calls against SPY; write JSON; prune history
+       6. Picks: predicted close + likely range per pick (fixed formula, never typed by the AI)
+       7. Grade the AI's and the scorecard's pre-open calls and the stock picks; write JSON; prune history
   ├─ force-push data/ to the `data` branch (one squashed commit, so the repo never grows)
   └─ deploy web/ + data/*.json to GitHub Pages
 ```
@@ -48,6 +48,28 @@ Missing readings are skipped and the remaining weights renormalised. The composi
 the AI is unavailable, it is given to the AI as citable facts (the AI must explain any disagreement), and its
 own pre-open call is graded exactly like the AI's, so the track record shows whether the AI beats simple rules.
 
+### Stock picks
+
+`agent/stocks.py` works only on S&P 500 members (list refreshed weekly from
+[datasets/s-and-p-500-companies](https://github.com/datasets/s-and-p-500-companies), with a bundled copy in
+`config/sp500.csv` as fallback).
+
+1. **Score** every member from -100 to +100: trend vs the 50/200-day averages 30%, 3-month return vs the
+   S&P 500 30%, 1-month vs the S&P 500 15%, RSI 15%, volume confirmation 10%. Daily history is cached in
+   `data/cache/` and refreshed once per session; live prices are fetched every run while the market is open.
+2. **Shortlist** the 15 highest, the 10 lowest and the 6 most unusually volatile names, adding the analyst
+   mean target, consensus rating, next earnings date (cached daily) and two Yahoo headlines per stock.
+3. **The AI picks** up to 5 buys and exactly 5 avoids (`likely to fall` or `too uncertain`) from that shortlist.
+   A pick outside the shortlist, a duplicate, or one that doesn't cite its own stock fact is sent back.
+4. **Predicted close** = price × (1 + f × (beta × expected S&P move + direction × conviction × ¼ × typical
+   daily move)), where the expected S&P move is ±1% × (confidence − 50) / 50, conviction is |stock score|
+   (at least 30) / 100, and f is the share of the session still to trade. Likely range = ± one typical daily move.
+5. **Grading** (`archive/picks.jsonl`): one set per session (the last made before the open, else the first made
+   during it). A buy is right if it beats the S&P 500 that day, an avoid if it trails it; the predicted close
+   error and whether the close fell inside the likely range are tracked too.
+
+If the AI is unavailable, the dashboard shows the screen's own top-ranked picks, labelled as such.
+
 ### Robustness checks on the AI
 
 - Schema validation, then every %/bp figure must appear in a cited fact (deterministic repair, then one retry).
@@ -61,10 +83,10 @@ own pre-open call is graded exactly like the AI's, so the track record shows whe
 
 | Path | What |
 |---|---|
-| `agent/` | Python package: `sources/`, `indicators.py`, `snapshot.py` (fact registry), `scorecard.py`, `gate.py`, `llm.py`, `analysis.py`, `citations.py`, `scoring.py`, `store.py`, `run.py` |
+| `agent/` | Python package: `sources/`, `indicators.py`, `snapshot.py` (fact registry), `scorecard.py`, `stocks.py` (S&P 500 screen and picks), `gate.py`, `llm.py`, `analysis.py`, `citations.py`, `scoring.py`, `store.py`, `run.py` |
 | `config/settings.yaml` | Instruments, feeds, thresholds, retention, per-source `public_display` flags |
 | `config/calendar.yaml` | Economic calendar from official schedules (refresh quarterly) |
-| `web/` | Dashboard (`index.html`, `app.js`) and the explainer (`how-it-works.html`, `how.js`); shared `styles.css`; no build step |
+| `web/` | Dashboard (`index.html`, `app.js`) and the explainer (`how-it-works.html`, `how.js`); shared `styles.css` and `nav.js` (mobile menu); no build step |
 | `.github/workflows/` | `agent.yml` (run, deploy, backup cron), `heartbeat.yml` (reliable 15-minute trigger), `ci.yml` (tests), `keepalive.yml` |
 | `docs/DATA_SOURCES.md` | Every source's limits, licensing and display terms |
 

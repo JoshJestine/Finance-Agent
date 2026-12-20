@@ -36,7 +36,7 @@ def _unsupported_numbers(text: str, facts: list[Fact]) -> list[str]:
     return bad
 
 
-_MAX_IDS = {"drivers": 6, "risks": 4, "catalysts": 3, "summary": 12}
+_MAX_IDS = {"drivers": 6, "risks": 4, "catalysts": 3, "buy": 4, "avoid": 4, "summary": 12}
 
 
 def _canon(num: str) -> str:
@@ -48,7 +48,7 @@ def _value_index(reg: FactRegistry) -> dict[str, list[str]]:
     """Map canonical displayed numbers (e.g. '1.46') to the ids of facts showing exactly that value."""
     idx: dict[str, list[str]] = {}
     for f in reg.facts:
-        if f.kind not in ("data", "indicator"):
+        if f.kind not in ("data", "indicator", "stock"):
             continue
         for num, _unit in _NUM_RE.findall(f.value):
             idx.setdefault(_canon(num), []).append(f.id)
@@ -76,7 +76,7 @@ def repair(o: Outlook, reg: FactRegistry) -> tuple[Outlook, list[str]]:
                 cited.append(known[matches[0]])
                 notes.append(f"{where}: attached {matches[0]} for {num}")
 
-    for name, key in (("drivers", "claim"), ("risks", "text"), ("catalysts", "event")):
+    for name, key in (("drivers", "claim"), ("risks", "text"), ("catalysts", "event"), ("buy", "reason"), ("avoid", "reason")):
         for n, item in enumerate(data[name], 1):
             fix(f"{name[:-1]} {n}", item[key], item["fact_ids"], _MAX_IDS[name])
     fix("summary", data["summary"], data["summary_fact_ids"], _MAX_IDS["summary"])
@@ -103,6 +103,10 @@ def validate(o: Outlook, reg: FactRegistry) -> list[str]:
         check(f"risk {n}", r.text, r.fact_ids)
     for n, c in enumerate(o.catalysts, 1):
         check(f"catalyst {n}", c.event, c.fact_ids)
+    for n, p in enumerate(o.buy, 1):
+        check(f"buy pick {n} ({p.ticker})", p.reason, p.fact_ids)
+    for n, p in enumerate(o.avoid, 1):
+        check(f"avoid pick {n} ({p.ticker})", p.reason, p.fact_ids)
     check("summary", o.summary, o.summary_fact_ids)
     if not any(i.startswith("F") for i in o.summary_fact_ids):
         errors.append("summary must cite at least one market data fact (F-id)")
@@ -135,5 +139,7 @@ def resolve(o: Outlook, reg: FactRegistry, settings: Settings) -> dict:
         r["citations"] = cite(r["fact_ids"])
     for c in data["catalysts"]:
         c["citations"] = cite(c["fact_ids"])
+    for p in data["buy"] + data["avoid"]:
+        p["citations"] = cite(p["fact_ids"])
     data["summary_citations"] = cite(o.summary_fact_ids)
     return data
