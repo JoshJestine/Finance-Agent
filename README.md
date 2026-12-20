@@ -1,9 +1,10 @@
 # US Market Outlook Agent
 
-An autonomous agent that runs every 15 minutes, 24/7. Each run it collects free US market data, screens all
-S&P 500 stocks, asks Claude (Haiku) for a short outlook plus up to 5 stocks to buy and 5 to avoid, and
-publishes the result to a public dashboard. Every claim links to the data point behind it, and every call
-and pick is graded after the close.
+An autonomous AI agent that runs every 15 minutes, 24/7. Each run it gathers free US market data, decides
+whether anything material has changed, and if so asks Claude (Haiku) for a call on the market plus up to 5
+S&P 500 stocks to buy and 5 to avoid. Every claim must cite the data point behind it. A maker-checker loop
+of deterministic checks rejects or sends back weak answers, every decision is logged so it can be replayed
+and re-verified, and every call is graded after the close against simple baselines.
 
 **Live site:** https://joshjestine.github.io/Finance-Agent/
 
@@ -19,9 +20,13 @@ heartbeat.yml dispatches at :07/:22/:37/:52 (agent.yml cron as backup)  ← conc
           Signal scorecard: 12 readings in 6 groups -> one composite (-100..+100), also citable facts
           Stock screen: every S&P 500 member scored; 31-name shortlist with analyst targets, earnings, headlines (S ids)
        4. Materiality gate: the model is called only if something changed or the outlook is too old
-       5. claude -p --model haiku --json-schema …  → Pydantic validation + citation check (1 retry)
-       6. Picks: predicted close + likely range per pick (fixed formula, never typed by the AI)
-       7. Grade the AI's and the scorecard's pre-open calls and the stock picks; write JSON; prune history
+       5. Data-quality checks; suspicious headlines quarantined (prompt-injection defence)
+       6. Maker-checker: claude -p --model haiku --json-schema …  → schema + citation + consistency rules
+          (hard reject) → rule-based reviewer (judgment calls) → one revision with the reasons
+       7. Decision log: inputs, every draft, every objection and the result (replayable, hash-verified)
+       8. Picks: predicted close + likely range per pick (fixed formula, never typed by the AI)
+       9. Grade the AI's and the scorecard's pre-open calls and the stock picks (1 and 5 sessions, vs random
+          and screen-only baselines); guardrail evals; alerts; write JSON; prune history
   ├─ force-push data/ to the `data` branch (one squashed commit, so the repo never grows)
   └─ deploy web/ + data/*.json to GitHub Pages
 ```
@@ -70,8 +75,32 @@ own pre-open call is graded exactly like the AI's, so the track record shows whe
 
 If the AI is unavailable, the dashboard shows the screen's own top-ranked picks, labelled as such.
 
+Design notes: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (diagram and data flow),
+[docs/MODEL_CARD.md](docs/MODEL_CARD.md) (intended use, limits, monitoring) and
+[docs/adr/](docs/adr/) (why each key decision was made).
+
 ### Robustness checks on the AI
 
+- **Maker-checker.** Hard rules (below) reject an answer outright. A deterministic reviewer then challenges
+  judgment calls: high confidence against a strong scorecard reading, one-sided reasons, a buy that reports
+  earnings within days. Either sends the draft back once with the reasons; unresolved reviewer objections
+  are published as notes next to the call, and a draft that passed the hard rules is never discarded
+  because a revision got worse.
+- **Prompt-injection defence** (`agent/guard.py`). Headlines and company names are fenced in the prompt
+  as untrusted data. Text that reads like instructions to an AI is quarantined and listed on the status
+  panel; line breaks, invisible characters and the fact-sheet separator are stripped so a headline can't
+  forge a data point.
+- **Data-quality checks** (`agent/quality.py`). Implausible levels or moves, stuck feeds and a Yahoo vs
+  Treasury 10-year mismatch are flagged to the model and shown on the status panel.
+- **Decision log** (`agent/audit.py`). Every model decision is stored with its exact inputs, each draft and
+  objection, a prompt-version hash and the result. `python -m agent explain` prints the full account of one
+  decision; `python -m agent replay` rebuilds its prompt from the stored inputs, verifies the hash and
+  re-validates the published output against today's rules.
+- **Evals** (`agent/evals.py`). A guardrail suite of known-bad answers and inputs (made-up numbers, unknown
+  citations, non-S&P picks, injected headlines, forged fact lines) plus benign look-alikes that must *not*
+  be flagged; CI fails unless every case passes. Decision metrics (first-draft pass rate, send-back reasons,
+  latency, regression re-validation) are published to `evals.json` and the dashboard.
+  `python -m agent eval --live N` replays the last N prompts against the current model before a change.
 - Schema validation, then every %/bp figure must appear in a cited fact (deterministic repair, then one retry).
 - A bullish or bearish call needs at least one driver pointing that way; high confidence against the
   majority of drivers is sent back once.
@@ -83,12 +112,12 @@ If the AI is unavailable, the dashboard shows the screen's own top-ranked picks,
 
 | Path | What |
 |---|---|
-| `agent/` | Python package: `sources/`, `indicators.py`, `snapshot.py` (fact registry), `scorecard.py`, `stocks.py` (S&P 500 screen and picks), `gate.py`, `llm.py`, `analysis.py`, `citations.py`, `scoring.py`, `store.py`, `run.py` |
+| `agent/` | Python package: `sources/`, `indicators.py`, `snapshot.py` (fact registry), `scorecard.py`, `stocks.py` (S&P 500 screen and picks), `gate.py`, `providers.py` + `llm.py` (model access), `analysis.py` (maker-checker loop), `review.py`, `citations.py`, `guard.py`, `quality.py`, `audit.py`, `evals.py`, `scoring.py`, `store.py`, `run.py` |
 | `config/settings.yaml` | Instruments, feeds, thresholds, retention, per-source `public_display` flags |
 | `config/calendar.yaml` | Economic calendar from official schedules (refresh quarterly) |
 | `web/` | Dashboard (`index.html`, `app.js`) and the explainer (`how-it-works.html`, `how.js`); shared `styles.css` and `nav.js` (mobile menu); no build step |
-| `.github/workflows/` | `agent.yml` (run, deploy, backup cron), `heartbeat.yml` (reliable 15-minute trigger), `ci.yml` (tests), `keepalive.yml` |
-| `docs/DATA_SOURCES.md` | Every source's limits, licensing and display terms |
+| `.github/workflows/` | `agent.yml` (run, alert, deploy, backup cron), `heartbeat.yml` (reliable 15-minute trigger), `ci.yml` (tests + guardrail evals), `codeql.yml` (security scan), `keepalive.yml`; actions are pinned to commit SHAs and kept current by `dependabot.yml` |
+| `docs/` | `ARCHITECTURE.md`, `MODEL_CARD.md`, `adr/` (decision records), `DATA_SOURCES.md` (every source's limits, licensing and display terms) |
 
 ## Cost: $0
 
@@ -170,6 +199,7 @@ agent backs off exponentially (30m, 1h, 2h … up to 12h) so it doesn't hammer t
 | `LLM_ENABLED` | variable | optional | `true` (default) or `false` to pause model calls |
 | `CLAUDE_MODEL` | variable | optional | Claude Code model alias, default `haiku`. It is configurable so you can follow alias changes. |
 | `CLAUDE_EFFORT` | variable | optional | `low` (default) keeps thinking tokens small |
+| `LLM_PROVIDER` | variable | optional | Model provider adapter, default `claude-cli` (the only one shipped; see `agent/providers.py`) |
 
 `GITHUB_TOKEN` is provided automatically.
 
@@ -201,18 +231,26 @@ To deploy (the repo must be **public** for free Actions minutes and Pages):
 ## Operations
 
 - **Health:** the Status section shows the last run, its success or failure, model state, freshness per
-  source, and a strip of the last 50 runs. A failed scheduled run also shows as a red ✗ in the Actions
-  tab, and GitHub emails the repo owner.
+  source, flagged data and quarantined headlines, and a strip of the last 50 runs. A failed scheduled run
+  also shows as a red ✗ in the Actions tab, and GitHub emails the repo owner.
+- **Alerts:** each run computes alerts (3 failed runs in a row, the model unavailable for 6 hours, a
+  critical source down for 2 hours). The workflow opens a GitHub issue labelled `agent-alert` and closes it
+  when the condition clears. `python -m agent alerts` prints the current list.
+- **Investigating a call:** fetch the data branch (`git fetch origin data && git worktree add /tmp/d data`),
+  then `python -m agent explain 2026-12-18T14 --data-dir /tmp/d` or `python -m agent replay --all --data-dir /tmp/d`.
 - **Data and retention:** state lives on the `data` branch as a single force-pushed commit.
   `archive/outlooks.jsonl` keeps 365 days, `health.json` the last 50 runs, and the site's `history.json`
-  30 days. `archive/predictions.jsonl` (one row per session) is kept.
+  30 days. `archive/predictions.jsonl` (one row per session) is kept. The decision log
+  (`archive/decisions/*.jsonl.gz`) keeps 30 days and the activity log 14.
 - **Accuracy method:** one official call per session, defined as the last outlook made before the 09:30
   ET open. It is scored on SPY's close-to-close move:
   - bullish is a hit above +0.25%
   - bearish is a hit below −0.25%
   - neutral is a hit within ±0.25%
 
-  An always-bullish baseline is shown alongside for honesty.
+  An always-bullish baseline is shown alongside, with a 95% Wilson interval and a Brier score so a short
+  lucky streak isn't mistaken for skill. Stock calls are graded after 1 and 5 sessions and compared with
+  random S&P 500 stocks on the same days and with the screen's own top picks.
 - **Calendar upkeep:** refresh `config/calendar.yaml` quarterly from the official schedule URLs listed in
   its header. The health panel warns when fewer than 30 days of events remain.
 - **Licensing:** see `docs/DATA_SOURCES.md`. To stop showing Yahoo-derived values publicly, set
