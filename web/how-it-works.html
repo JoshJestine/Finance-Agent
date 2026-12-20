@@ -21,7 +21,7 @@
     <div class="nav-inner">
       <a class="brand" href="./" aria-label="US Market Outlook dashboard">
         <svg aria-hidden="true" viewBox="0 0 32 32" width="22" height="22"><rect width="32" height="32" rx="8" fill="currentColor"/><path d="M7 21l6-6 4 4 8-9" stroke="var(--bg)" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <span>Market Outlook</span>
+        <span>Market Outlook Agent</span>
       </a>
       <nav id="site-menu" aria-label="Sections">
         <ul class="nav-links">
@@ -30,7 +30,8 @@
           <li><a href="#today">Today</a></li>
           <li><a href="#ai">The AI</a></li>
           <li><a href="#grading">Grading</a></li>
-          <li><a href="#picks">Stock picks</a></li>
+          <li><a href="#checks">Self-checks</a></li>
+          <li><a href="#picks">Stock calls</a></li>
         </ul>
       </nav>
       <button class="theme-toggle" type="button" aria-label="Switch color theme" title="Switch color theme">
@@ -45,21 +46,21 @@
   <main id="main" tabindex="-1">
     <section class="hero how-hero" aria-labelledby="page-title">
       <p class="eyebrow">How it works</p>
-      <h1 id="page-title" class="how-title">Two readings of the market.<br>One checks the other.</h1>
-      <p class="how-lede">Every 15 minutes the site collects market data and scores it with a fixed set of simple rules, called the <strong>signal scorecard</strong>. An <strong>AI analyst</strong> then reads the same evidence, plus the news and the economic calendar, writes an outlook with a confidence level, and picks S&amp;P 500 stocks to buy and avoid. Everything is graded against what the market actually does.</p>
+      <h1 id="page-title" class="how-title">An AI agent that decides,<br>checks itself and keeps score.</h1>
+      <p class="how-lede">Every 15 minutes the agent collects market data on its own and decides whether anything important has changed. When it has, an <strong>AI model</strong> weighs the evidence, the news and the economic calendar, makes a call on the market and on S&amp;P 500 stocks, and ties every claim to a source. <strong>Automated checks</strong> reject or send back weak answers, a fixed-rule <strong>scorecard</strong> gives a second opinion, every decision is logged so it can be replayed, and every call is graded against what the market actually does.</p>
       <div class="now-strip" id="now-strip" aria-live="polite"></div>
     </section>
 
     <!-- 1. The flow -->
     <section class="section reveal" aria-labelledby="flow-title">
-      <h2 id="flow-title" class="section-title">From market data to a graded call</h2>
-      <p class="section-sub">Five steps, repeated around the clock. Nothing on the site is written by hand.</p>
+      <h2 id="flow-title" class="section-title">The agent's loop</h2>
+      <p class="section-sub">Five steps, repeated around the clock with no human in between. Nothing on the site is written by hand.</p>
       <ol class="flow" aria-label="Steps">
-        <li><span class="flow-k">1</span><strong>Collect</strong><span>Index prices, sector funds, futures, the VIX, Treasury yields, the dollar, oil, gold, crypto, every S&amp;P 500 stock, analyst targets, headlines from ten news sources and the release calendar.</span></li>
-        <li><span class="flow-k">2</span><strong>Measure</strong><span>Turn raw prices into readings an analyst would check: trend, momentum, breadth, fear, futures, rates.</span></li>
-        <li><span class="flow-k">3</span><strong>Score</strong><span>Each reading gets a score from −1 to +1 by a fixed rule. They combine into one number from −100 to +100.</span></li>
-        <li><span class="flow-k">4</span><strong>Interpret</strong><span>The AI weighs the scorecard, the underlying data, the news and upcoming events, explains its view with sources, and picks stocks to buy and avoid.</span></li>
-        <li><span class="flow-k">5</span><strong>Grade</strong><span>The call made before each day's open, and each stock pick, is graded against the S&amp;P 500 after the close.</span></li>
+        <li><span class="flow-k">1</span><strong>Gather</strong><span>Index prices, sector funds, futures, the VIX, Treasury yields, the dollar, oil, gold, crypto, every S&amp;P 500 stock, analyst targets, headlines from ten news sources and the release calendar. Bad prints and suspicious headlines are flagged or held back.</span></li>
+        <li><span class="flow-k">2</span><strong>Decide</strong><span>Compare the new data with the last call. Only when something material has moved (or the call is getting old) does it spend an AI call; most checks end here.</span></li>
+        <li><span class="flow-k">3</span><strong>Reason</strong><span>The AI weighs about 150 data points, the scorecard, the news and upcoming events, makes its call with a confidence level, and chooses S&amp;P 500 stocks to buy and avoid.</span></li>
+        <li><span class="flow-k">4</span><strong>Check</strong><span>Hard rules reject any number it cannot trace to a source; a reviewer challenges judgment calls and can send the draft back once. The decision is logged with its exact inputs.</span></li>
+        <li><span class="flow-k">5</span><strong>Grade</strong><span>The call made before each day's open, and every stock call, is graded after the close, against simple alternatives as well as the market.</span></li>
       </ol>
       <div class="grid two compare">
         <div class="card">
@@ -72,7 +73,7 @@
           </ul>
         </div>
         <div class="card">
-          <h3 class="card-title">The AI analyst</h3>
+          <h3 class="card-title">The AI agent</h3>
           <ul class="ticks">
             <li>Reads the scorecard plus about 150 data points</li>
             <li>Adds context: headlines and scheduled releases</li>
@@ -167,6 +168,52 @@
       </div>
     </section>
 
+    <!-- Self-checks -->
+    <section id="checks" class="section reveal" aria-labelledby="checks-title">
+      <h2 id="checks-title" class="section-title">How it checks itself</h2>
+      <p class="section-sub">Banks use a "maker-checker" rule: whoever makes a decision is not the one who approves it. The agent works the same way. The AI is the maker; three layers of automated checks are the checker, and none of them is an AI.</p>
+      <div class="grid two">
+        <div class="card">
+          <h3 class="card-title">1 · Hard rules <span class="muted">· reject the answer</span></h3>
+          <ul class="ticks">
+            <li>Every percentage or basis-point figure must match a data point the claim cites</li>
+            <li>Every citation must point to a real data point from this run</li>
+            <li>A bullish or bearish call needs a reason pointing that way, and high confidence needs reasons that agree</li>
+            <li>Stock calls only from the S&amp;P 500 shortlist, each citing its own data, no duplicates</li>
+          </ul>
+          <p class="caption">A broken answer goes back to the AI once with the exact problems. If the second answer still fails, nothing is published and the previous call stays up.</p>
+        </div>
+        <div class="card">
+          <h3 class="card-title">2 · Reviewer <span class="muted">· challenges judgment calls</span></h3>
+          <ul class="ticks">
+            <li>A confident call against a strong reading of the scorecard</li>
+            <li>One-sided reasons when the scorecard shows signals the other way</li>
+            <li>A buy that reports earnings within days</li>
+            <li>Too many buys from one sector; high confidence while prices are as of the last close</li>
+          </ul>
+          <p class="caption">Serious objections send the draft back once. Anything still open is published next to the call as a reviewer note, never hidden.</p>
+        </div>
+        <div class="card">
+          <h3 class="card-title">3 · Input guard <span class="muted">· keeps outside text inert</span></h3>
+          <ul class="ticks">
+            <li>Headlines and company names are fenced off and labelled as untrusted data</li>
+            <li>Headlines that read like instructions to an AI are held back and listed on the status panel</li>
+            <li>Line breaks, hidden characters and separators that could forge a data point are stripped</li>
+            <li>Prices that fail a sanity check are flagged to the AI as unreliable</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3 class="card-title">4 · Decision log <span class="muted">· every call can be replayed</span></h3>
+          <ul class="ticks">
+            <li>Each AI decision is stored with its exact inputs, every draft, every objection and the result</li>
+            <li>The prompt is fingerprinted, so a past decision can be rebuilt and verified byte for byte</li>
+            <li>Every logged call is re-checked against today's rules on each run</li>
+            <li>A suite of known-bad answers and inputs runs on every update and on every code change; it must catch all of them</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
     <!-- 5. Confidence -->
     <section class="section reveal" aria-labelledby="conf-title">
       <h2 id="conf-title" class="section-title">Reading the confidence</h2>
@@ -212,38 +259,18 @@
 
     <!-- 7. Stock picks -->
     <section id="picks" class="section reveal" aria-labelledby="picks-title">
-      <h2 id="picks-title" class="section-title">How the stock picks are made</h2>
-      <p class="section-sub">Only S&amp;P 500 members are ever considered. Four steps, repeated every 15 minutes.</p>
-      <ol class="flow" aria-label="Stock pick steps">
-        <li><span class="flow-k">1</span><strong>Score every stock</strong><span>All S&amp;P 500 members get a stock score from −100 to +100 from five ingredients (below).</span></li>
-        <li><span class="flow-k">2</span><strong>Shortlist</strong><span>The 15 highest scores, the 10 lowest, and the 6 stocks swinging most unusually. Each gets its analyst target, next earnings date and latest headlines.</span></li>
-        <li><span class="flow-k">3</span><strong>Choose</strong><span>The AI picks up to 5 to buy and 5 to avoid from the shortlist, in light of its market outlook, citing the numbers behind each pick.</span></li>
-        <li><span class="flow-k">4</span><strong>Predict and grade</strong><span>A fixed formula sets each pick's predicted close and likely range. After the close, buys are graded on beating the S&amp;P 500 and avoids on trailing it.</span></li>
+      <h2 id="picks-title" class="section-title">How the stock calls are made</h2>
+      <p class="section-sub">The agent makes its stock calls alongside its market call, from S&amp;P 500 members only.</p>
+      <ol class="flow" aria-label="Stock call steps">
+        <li><span class="flow-k">1</span><strong>Narrow the field</strong><span>All S&amp;P 500 members are ranked on trend and momentum against the index. The strongest, the weakest and the most unusually volatile, about 30 in all, go to the agent with analyst targets, earnings dates and headlines.</span></li>
+        <li><span class="flow-k">2</span><strong>Choose</strong><span>In light of its market call, the AI picks up to 5 to buy and 5 to avoid, citing the numbers and news behind each one.</span></li>
+        <li><span class="flow-k">3</span><strong>Check</strong><span>Picks off the list, missing citations or duplicates are rejected; a buy reporting earnings within days is sent back.</span></li>
+        <li><span class="flow-k">4</span><strong>Predict</strong><span>A fixed formula sets each call's predicted close and likely range, from the market call and how closely the stock follows the index.</span></li>
+        <li><span class="flow-k">5</span><strong>Grade</strong><span>After the close, and again after 5 sessions: a buy is right if it beats the S&amp;P 500, an avoid if it trails it. Results are compared with random S&amp;P 500 stocks and with the ranking alone.</span></li>
       </ol>
-      <div class="grid two">
-        <div class="card">
-          <h3 class="card-title">The stock score</h3>
-          <div class="tbl-wrap"><table class="tbl tbl-text">
-            <caption class="visually-hidden">Stock score ingredients</caption>
-            <thead><tr><th scope="col">Ingredient</th><th scope="col">Weight</th><th scope="col">Full marks when</th></tr></thead>
-            <tbody>
-              <tr><th scope="row">Trend</th><td>30%</td><td>Price 10% above its 200-day average and 5% above its 50-day average</td></tr>
-              <tr><th scope="row">3-month momentum</th><td>30%</td><td>15 points ahead of the S&amp;P 500 over 3 months</td></tr>
-              <tr><th scope="row">1-month momentum</th><td>15%</td><td>8 points ahead of the S&amp;P 500 over 1 month</td></tr>
-              <tr><th scope="row">RSI</th><td>15%</td><td>Rising toward 70; above 70 the stock is stretched and the score fades</td></tr>
-              <tr><th scope="row">Volume</th><td>10%</td><td>Trading 2.5 times its usual volume on an up day</td></tr>
-            </tbody>
-          </table></div>
-          <p class="caption">Each ingredient scores between −1 and +1: smaller moves earn partial marks, and moves the other way count against. The weighted total is shown from −100 to +100.</p>
-        </div>
-        <div class="card">
-          <h3 class="card-title">A predicted close, worked through</h3>
-          <div id="pick-example"></div>
-        </div>
-      </div>
       <div class="card">
-        <h3 class="card-title">Today's shortlist</h3>
-        <div id="shortlist"></div>
+        <h3 class="card-title">A predicted close, worked through</h3>
+        <div id="pick-example"></div>
       </div>
     </section>
 

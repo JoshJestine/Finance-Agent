@@ -115,7 +115,6 @@
     renderHitRates(accuracy);
     renderCompare(accuracy);
     renderPickExample(stocks, latest);
-    renderShortlist(stocks);
   }
   const empty = (el, text) => clear(el).append(h("p", { class: "empty", text }));
 
@@ -472,27 +471,6 @@
       h("dl", { class: "glossary steps" }, ...steps.map(([k, v]) => h("div", {}, h("dt", { text: k }), h("dd", { text: v })))),
       h("p", { class: "caption", text: "The AI chooses which stocks to pick; it never sets the price. About 2 closes in 3 should land inside the likely range, and the dashboard tracks whether they do." }));
   }
-  function renderShortlist(stocks) {
-    const box = $("shortlist");
-    if (!box) return;
-    const rows = (stocks && stocks.shortlist) || [];
-    if (!rows.length) return empty(box, "The shortlist appears after the next update.");
-    const ROLE = { strong: "Strongest", weak: "Weakest", volatile: "Unusually volatile" };
-    clear(box).append(
-      h("p", { class: "caption", text: `${stocks.scored} S&P 500 stocks scored; prices ${stocks.live ? "live" : "as of the last close"}. The AI picks only from this list.` }),
-      h("div", { class: "tbl-wrap" }, h("table", { class: "tbl" },
-        h("caption", { class: "visually-hidden", text: "Today's stock shortlist" }),
-        h("thead", {}, h("tr", {}, ...["Stock", "Group", "Score", "3 mo vs S&P", "vs 200-day", "Analyst target", "Next earnings"].map((t) => h("th", { scope: "col", text: t })))),
-        h("tbody", {}, ...rows.map((r) => h("tr", {},
-          h("td", {}, h("a", { href: yahoo(r.ticker), target: "_blank", rel: "noopener", text: r.ticker }), h("span", { class: "muted", text: " " + r.name })),
-          h("td", { text: ROLE[r.role] || r.role }),
-          h("td", { text: signed(r.score) }),
-          h("td", { text: fmtPct(r.rs_3m, 1) }),
-          h("td", { text: fmtPct(r.vs_200d, 1) }),
-          h("td", { text: r.target_upside == null ? "—" : fmtPct(r.target_upside, 1) }),
-          h("td", { text: r.earnings ? dayFmt.format(parse(r.earnings)) : "—" })))))));
-  }
-
   // ---------- theme + motion ----------
   function setupTheme() {
     const btn = document.querySelector(".theme-toggle");

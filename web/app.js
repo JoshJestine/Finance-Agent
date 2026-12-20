@@ -69,30 +69,36 @@
   }
   async function load() {
     document.body.classList.add("loading-dim");
-    const [latest, snapshot, health, history, accuracy, card, stocks] = await Promise.all(
-      ["latest.json", "snapshot.json", "health.json", "history.json", "accuracy.json", "scorecard.json", "stocks.json"].map(getJSON));
+    const names = ["latest", "snapshot", "health", "history", "accuracy", "scorecard", "stocks", "activity", "evals"];
+    const vals = await Promise.all(names.map((n) => getJSON(n + ".json")));
     document.body.classList.remove("loading-dim");
+    const [latest, snapshot, health, history, accuracy, card, stocks, activity, evals] = vals;
     if (!latest && !snapshot && !health) {
       if (!state.data) showBanner("crit", "!", "The dashboard couldn't load any data yet. The agent may not have completed its first run.");
       return;
     }
-    state.data = { latest, snapshot, health, history, accuracy, card, stocks };
+    state.data = { latest, snapshot, health, history, accuracy, card, stocks, activity, evals };
     render();
   }
 
   function render() {
     const d = state.data;
     if (!d) return;
-    renderBanner(d);
-    renderHero(d.latest, d.health, d.card);
-    renderNarrative(d.latest, d.snapshot);
-    renderPicks(d.latest, d.stocks);
-    renderModel(d.latest, d.health, d.accuracy);
-    renderScorecard(d.card, d.latest);
-    renderMarkets(d.snapshot);
-    renderTrack(d.history, d.accuracy);
-    renderSources(d.latest, d.health);
-    renderHealth(d.health, d.latest);
+    const parts = [
+      () => renderBanner(d),
+      () => renderHero(d.latest, d.health, d.card),
+      () => renderLoop(d.latest, d.health, d.accuracy),
+      () => renderWhy(d.latest, d.snapshot, d.card),
+      () => renderChanges(d.latest),
+      () => renderActivity(d.activity, d.latest),
+      () => renderTrack(d.history, d.accuracy, d.stocks),
+      () => renderPicks(d.latest, d.stocks),
+      () => renderChecks(d.evals),
+      () => renderEvidence(d.latest, d.snapshot, d.health),
+      () => renderHealth(d.health, d.latest),
+    ];
+    // One broken section must never blank the rest of the page.
+    for (const f of parts) { try { f(); } catch (e) { console.error(e); } }
   }
 
   // ---------- banner ----------
@@ -121,7 +127,18 @@
 
   // ---------- hero ----------
   const OUTAGE = { auth: "access refused", rate_limit: "usage limit reached", timeout: "timed out", disabled: "paused" };
+  function renderAgentState(health) {
+    const a = (health && health.agent) || {};
+    const age = minutesAgo(a.last_run_at);
+    const on = age != null && age <= (a.stale_after_minutes || 45);
+    $("agent-pulse").className = "pulse" + (on ? " on" : "");
+    $("agent-state").textContent = age == null ? "Autonomous AI agent"
+      : on ? `Autonomous AI agent · running · last checked the market ${rel(a.last_run_at)}`
+      : `Autonomous AI agent · last run ${rel(a.last_run_at)}`;
+  }
+
   function renderHero(latest, health, card) {
+    renderAgentState(health);
     const title = $("hero-title");
     if (!latest || !latest.outlook) {
       const paused = health && health.agent && health.agent.llm_enabled === false;
@@ -134,7 +151,7 @@
     }
     const o = latest.outlook;
     clear(title).append(glyph(o), h("span", { id: "hero-word", text: cap(o) + "." }));
-    $("hero-eyebrow").textContent = `US stock market outlook · ${latest.horizon === "1 week" ? "next week" : "next session"}`;
+    $("hero-eyebrow").textContent = `Its current call on the US stock market · ${latest.horizon === "1 week" ? "next week" : "next session"}`;
     const c = Math.max(0, Math.min(100, latest.confidence));
     const meter = $("confidence").querySelector(".meter");
     meter.setAttribute("aria-valuenow", String(c));
@@ -143,11 +160,12 @@
     clear($("confidence-label")).append(
       `${c}% confidence `,
       h("span", { class: "muted", text: "· " + confBand(c).label.toLowerCase() }));
+    $("confidence-meaning").textContent = `${confBand(c).meaning} At ${c}%, calls like this should be right about ${Math.round(c / 10)} times in 10; the track record below checks that.`;
     $("confidence").hidden = false;
     const placeholder = latest.is_placeholder ? " · test outlook (no AI)" : "";
     const checked = latest.last_checked_at && minutesAgo(latest.last_checked_at) < minutesAgo(latest.generated_at) - 1
       ? ` · checked again ${rel(latest.last_checked_at)}${latest.last_check_reason === "no material change" ? ", no big change" : ""}` : "";
-    $("hero-meta").textContent = `Updated ${rel(latest.generated_at)} (${et(latest.generated_at)})${checked}${placeholder}`;
+    $("hero-meta").textContent = `Call made ${rel(latest.generated_at)} (${et(latest.generated_at)})${checked}${placeholder}`;
 
     const note = $("model-note");
     const ms = latest.model_status || {};
@@ -196,117 +214,279 @@
     return [r ? cap(r) : "—", ""];
   }
 
-  function renderModel(latest, health, acc) {
+  // ---------- the agent's loop (latest pass) ----------
+  const STEP_ICON = { ok: "✓", warn: "!", fail: "✕", wait: "…", idle: "·" };
+  const STEP_WORD = { ok: "Done", warn: "Done, with a note", fail: "Problem", wait: "Waiting", idle: "Skipped" };
+  function renderLoop(latest, health, acc) {
     const L = latest || {};
-    const has = !!L.outlook;
-    $("model").hidden = !has;
-    if (!has) return;
-    const runs = (health && health.runs) || [];
-    // Older outlooks predate the "generation" block: recover what we can from the run log.
-    const runRec = runs.find((r) => r.started_at === L.generated_at && r.llm && r.llm.called) || {};
-    const llm = runRec.llm || {};
     const g = L.generation || {};
-    const attempts = g.attempts ?? llm.attempts;
-    const trigger = g.trigger || llm.reason;
-    const facts = L.facts || [];
-    const factSources = new Set(facts.map((f) => f.source).filter((x) => x && x !== "indicators"));
-    const allCites = [...(L.summary_citations || []), ...["drivers", "risks", "catalysts"].flatMap((k) => (L[k] || []).flatMap((x) => x.citations || []))];
-    const cited = g.facts_cited ?? new Set(allCites.map((c) => c.id)).size;
+    const runs = (health && health.runs) || [];
+    const last = runs[0] || {};
+    const src = (health && health.sources) || {};
+    const live = Object.values(src).filter((x) => x.status !== "disabled");
+    const okN = live.filter((x) => x.status === "ok").length;
+    const quarantined = ((health && health.quarantined && health.quarantined.items) || []).length;
+    const dq = ((health && health.data_quality && health.data_quality.issues) || []).length;
+    const facts = (L.facts || []).length || g.facts_available;
+    const reason = (last.llm && last.llm.reason) || "";
+    const called = last.llm && last.llm.called;
+    const rv = L.review || {};
+    const ms = L.model_status || {};
+    const off = g.official || {};
+    const pending = ((acc && acc.recent) || []).find((r) => r.hit == null);
+    const target = off.session_date || (pending && pending.session_date);
+    const steps = [
+      ["Gather", live.length ? (okN === live.length ? "ok" : okN ? "warn" : "fail") : "idle",
+        live.length ? `${okN} of ${live.length} sources answered` : "Waiting for the first run",
+        `${facts ? `About ${facts} data points: prices, trends, rates, volatility, every S&P 500 stock, headlines and the calendar.` : ""}` +
+        `${dq ? ` ${dq} reading${dq === 1 ? "" : "s"} flagged by the data checks.` : ""}${quarantined ? ` ${quarantined} suspicious headline${quarantined === 1 ? "" : "s"} held back.` : ""}`],
+      ["Decide", called ? "ok" : reason.startsWith("cooldown") || reason.startsWith("LLM disabled") ? "warn" : "idle",
+        called ? "Something moved: think again" : "Nothing material changed",
+        called ? (triggerLabel(reason)[1] || "") : `${humanReason(reason)} on the latest check, ${rel(last.started_at)}. It asks the AI again when markets move enough, or every 2 hours while open.`],
+      ["Reason", L.outlook ? "ok" : "wait", L.outlook ? `${modelName(g.model || L.model)} made the call` : "No call yet",
+        L.outlook ? `${g.attempts > 1 ? `${g.attempts} drafts` : "One draft"} · ${rel(L.generated_at)} · ${fmtNum(g.facts_cited, 0)} data points used as evidence` : ""],
+      ["Verify", L.outlook ? "ok" : "wait", "Every number traced to a source",
+        L.outlook ? `Each figure it wrote matches a data point it cites${g.citation_repairs ? `; ${g.citation_repairs} missing citation${g.citation_repairs === 1 ? "" : "s"} attached automatically` : ""}. Stock calls must be S&P 500 members.` : ""],
+      ["Review", !L.outlook ? "wait" : rv.verdict === "approved with notes" ? "warn" : "ok",
+        rv.verdict ? cap(rv.verdict) : L.outlook ? "Approved" : "—",
+        rv.sent_back && rv.sent_back.length ? `Sent back once: ${trimText(plainProblem(rv.sent_back[0]), 110)}`
+          : rv.notes && rv.notes.length ? `${rv.notes.length} note${rv.notes.length === 1 ? "" : "s"} published with the call.` : "A rule-based reviewer found nothing to challenge."],
+      ["Publish", ms.available === false ? "warn" : L.outlook ? "ok" : "wait",
+        ms.available === false ? "Kept its last valid call" : "Published to this page",
+        ms.available === false ? `The AI is unavailable (${OUTAGE[ms.kind] || "error"}); the agent keeps the last call and retries on its own.` : `Logged with its inputs so it can be replayed and re-checked.`],
+      ["Grade", target ? "wait" : "idle", target ? `After the ${sessionDay(target)} close` : "After the next close",
+        `${off.is_official === false ? "This call came during trading, so it is informational; the pre-open call is the one graded." : `Scored against ${off.benchmark || "SPY"} at the close, along with every stock call.`}`],
+    ];
+    clear($("loop")).append(...steps.map(([name, st, head, detail], i) => h("li", { class: `step st-${st}` },
+      h("p", { class: "step-top" }, h("span", { class: "step-n", text: String(i + 1) }), h("span", { class: "step-name", text: name }),
+        h("span", { class: `step-icon st-${st}`, title: STEP_WORD[st], "aria-hidden": "true", text: STEP_ICON[st] }),
+        h("span", { class: "visually-hidden", text: STEP_WORD[st] + ": " })),
+      h("p", { class: "step-head", text: head }),
+      detail ? h("p", { class: "step-detail", text: detail }) : null)));
+  }
+  // Validator messages are written for the model; turn them into plain English for readers.
+  function plainProblem(t) {
+    t = (t || "").replace(/^Reviewer: /, "");
+    let m;
+    if ((m = /numbers \[([^\]]*)\] do not appear/.exec(t))) return `A figure it wrote (${m[1].replace(/'/g, "")}) did not match the data it cited.`;
+    if (/unknown fact ids/.test(t)) return "It cited a data point that does not exist.";
+    if (/summary must cite/.test(t)) return "Its summary did not cite any market data.";
+    if (/no driver has direction/.test(t)) return "None of its reasons supported the direction of its call.";
+    if (/is high although most drivers/.test(t)) return "Its confidence was too high for reasons that mostly pointed the other way.";
+    if ((m = /pick (\S+) is not in the stock shortlist/.exec(t))) return `It named ${m[1]}, which was not on its S&P 500 shortlist.`;
+    if ((m = /pick (\S+) must cite its own stock fact/.exec(t))) return `Its call on ${m[1]} did not cite that stock's own data.`;
+    if (/appears more than once/.test(t)) return "It listed the same stock twice.";
+    if (/exactly 5 avoid/.test(t)) return "It gave the wrong number of stocks to avoid.";
+    if (/at least 1 and at most 5 buy/.test(t)) return "It gave no stocks to buy.";
+    if (/^[\w.]+: /.test(t) && !/ /.test(t.split(":")[0])) return "Its answer was not in the required format.";
+    return t;
+  }
+  const trimText = (t, n) => (t && t.length > n ? t.slice(0, n - 1).trimEnd() + "…" : t || "");
 
-    // balance of evidence (count of drivers by direction; text carries every number)
+  // ---------- why ----------
+  function renderWhy(latest, snapshot, card) {
+    renderNarrative(latest, snapshot);
+    const L = latest || {};
+    const g = L.generation || {};
     const dirs = g.driver_directions || (L.drivers || []).reduce((a, d) => ((a[d.direction] = (a[d.direction] || 0) + 1), a), {});
     const total = (dirs.bullish || 0) + (dirs.neutral || 0) + (dirs.bearish || 0);
     const bal = clear($("balance"));
     if (total) {
-      const bar = h("div", { class: "balance", role: "img", "aria-label": `${dirs.bullish || 0} bullish, ${dirs.neutral || 0} mixed, ${dirs.bearish || 0} bearish drivers` });
+      const bar = h("div", { class: "balance", role: "img", "aria-label": `${dirs.bullish || 0} reasons point higher, ${dirs.neutral || 0} are mixed, ${dirs.bearish || 0} point lower` });
       for (const k of ["bullish", "neutral", "bearish"]) if (dirs[k]) bar.append(h("span", { class: `seg ${k}`, style: `flex-grow:${dirs[k]}` }));
-      const up = dirs.bullish || 0, down = dirs.bearish || 0;
-      const lean = up > down ? `${up} of ${total} drivers point higher` : down > up ? `${down} of ${total} drivers point lower` : "Drivers are evenly split";
-      const against = L.outlook === "bullish" ? down : L.outlook === "bearish" ? up : 0;
-      bal.append(bar,
+      bal.append(h("p", { class: "card-title", text: "Balance of its reasons" }), bar,
         h("ul", { class: "legend balance-legend" },
-          ...[["bullish", "Bullish"], ["neutral", "Mixed"], ["bearish", "Bearish"]].map(([k, t]) =>
-            h("li", {}, glyph(k), h("strong", { text: String(dirs[k] || 0) }), " " + t))),
-        h("p", { class: "caption", text: `${lean}${against ? `, while ${against} point${against === 1 ? "s" : ""} the other way` : ""}. ` +
-          `The model weighs how strong each signal is, not just the count, and lands on ${cap(L.outlook)} at ${L.confidence}% confidence.` }));
+          ...[["bullish", "Point higher"], ["neutral", "Mixed"], ["bearish", "Point lower"]].map(([k, t]) =>
+            h("li", {}, glyph(k), h("strong", { text: String(dirs[k] || 0) }), " " + t))));
     }
+    const so = $("second-opinion");
+    if (card && L.outlook) {
+      const nb = (card.thresholds && card.thresholds.neutral_band) || 15;
+      const scDir = card.composite >= nb ? "bullish" : card.composite <= -nb ? "bearish" : "neutral";
+      const score = `${Math.round(card.composite) > 0 ? "+" : Math.round(card.composite) < 0 ? "−" : ""}${Math.abs(Math.round(card.composite))}`;
+      const verdict = scDir === L.outlook ? "agrees" : scDir === "neutral" ? "is neutral" : "disagrees";
+      clear(so).append(h("strong", { text: "Second opinion: " }),
+        `a fixed-rule scorecard, recomputed every 15 minutes, reads ${card.label.toLowerCase()} (${score} on a −100 to +100 scale) and ${verdict}`,
+        verdict === "agrees" ? "." : verdict === "is neutral" ? "; the AI is weighing context the rules don't capture, such as news and the calendar." : ". Treat the call with extra caution.",
+        " ", h("a", { href: "how-it-works.html#today", text: "See the scorecard →" }));
+      so.hidden = false;
+    } else so.hidden = true;
 
-    // stat tiles
-    const [trigShort, trigLong] = triggerLabel(trigger);
-    const stats = clear($("model-stats"));
-    const checkedAt = L.last_checked_at || (health && health.agent && health.agent.last_run_at);
-    const tiles = [
-      ["AI analyst", modelName(g.model || L.model), "Weighs every data point listed on this page"],
-      ["Data points read", String(facts.length || g.facts_available || "—"), `From ${factSources.size || "—"} sources · ${cited} used as evidence`],
-      ["Why it updated", trigShort, trigLong],
-      ["Last check", checkedAt ? rel(checkedAt) : "—",
-        L.last_check_reason === "no material change" ? "Fresh data showed no big change, so this outlook stands" : "The data is checked every 15 minutes"],
-    ];
-    for (const [k, v, d] of tiles) stats.append(h("div", { class: "stat" }, h("p", { class: "k", text: k }), h("p", { class: "v sm", text: v }), h("p", { class: "d", text: d })));
-
-    // confidence scale
-    const band = confBand(L.confidence);
-    $("conf-title").textContent = `What ${L.confidence}% confidence means`;
-    const scale = clear($("conf-scale"));
-    scale.append(h("ol", { class: "scale", "aria-label": "Confidence scale" },
-      ...BANDS.map((b) => h("li", { class: b === band ? "on" : null, "aria-current": b === band ? "true" : null },
-        h("span", { class: "r", text: b.lo === 0 ? "<60%" : b.hi === 100 ? `${b.lo}%+` : `${b.lo}–${b.hi}%` }), h("span", { class: "t", text: b.label })))),
-      h("p", { class: "caption", text: `${band.meaning} At ${L.confidence}%, the model expects calls like this to be right about ${Math.round(L.confidence / 10)} times in 10. ` +
-        "The calibration chart under Track record checks whether that holds up." }));
-
-    // grading
-    const off = g.official || {};
-    const pending = ((acc && acc.recent) || []).find((r) => r.hit == null);
-    const target = off.session_date || (pending && pending.session_date);
-    const bench = off.benchmark || (acc && acc.benchmark) || "SPY";
-    const band_ = off.neutral_band_pct ?? (acc && acc.neutral_band_pct) ?? 0.25;
-    const rule = L.outlook === "bullish" ? `closes more than ${band_}% above its previous close`
-      : L.outlook === "bearish" ? `closes more than ${band_}% below its previous close` : `closes within ±${band_}% of its previous close`;
-    const isOfficial = off.is_official ?? (pending && pending.made_at === L.generated_at);
-    const w = (acc && acc.windows && acc.windows.all) || {};
-    const grading = clear($("grading"));
-    grading.append(
-      h("p", { class: "grade-head" }, target ? `${isOfficial ? "Official call" : "Outlook"} for ${sessionDay(target)}: ` : "", glyph(L.outlook), ` ${cap(L.outlook)} at ${L.confidence}%`),
-      h("p", { text: `It counts as a hit if ${bench} ${rule} that day.` }),
-      h("p", { class: "caption", text: isOfficial === false
-        ? "This outlook was made while the market was open, so it is informational. Only the last outlook before the 9:30 ET open is graded."
-        : "The last outlook before the 9:30 ET open is the one graded; it can still update until then." }),
-      h("p", { class: "caption", text: w.n > 0
-        ? `Track record so far: ${fmtNum(w.hit_rate, 0)}% over ${w.n} graded call${w.n === 1 ? "" : "s"}, versus ${fmtNum(w.baseline_bullish_hit_rate, 0)}% for simply saying "bullish" every day.`
-        : "No calls have been graded yet. Results appear after each session closes and are compared with an always-bullish baseline." }));
-
-    // pipeline
-    const src = (health && health.sources) || {};
-    const srcAll = Object.values(src).filter((x) => x.status !== "disabled").length, srcOk = Object.values(src).filter((x) => x.status === "ok").length;
-    const steps = [
-      ["Collect", `Prices for indices, sectors, futures, rates, oil, gold, the dollar and crypto; every S&P 500 stock with analyst targets and earnings dates; news headlines; and the economic calendar${srcAll ? ` (${srcOk} of ${srcAll} sources responded on the latest update)` : ""}.`],
-      ["Measure", `Turns them into ${facts.length || "about 150"} data points an analyst would check: returns, trend against the 50- and 200-day averages, RSI, breadth, the VIX's ranking, yield spreads, and a score for every S&P 500 stock.`],
-      ["Decide", "Asks the AI again only when markets move enough, or at least every 2 hours while open and every 6 hours while closed."],
-      ["Weigh", `${modelName(g.model || L.model)} gives a direction and confidence, the reasons, risks and upcoming events, and up to 5 stocks to buy and 5 to avoid from the shortlist.`],
-      ["Check", "Every number the AI writes must match a data point it cites, and every pick must be an S&P 500 stock from the shortlist. Answers that fail are sent back once; if they still fail, the previous outlook stays."],
-      ["Grade", `The call made before the open is graded against ${bench} after the close, and so is every stock pick.`],
-    ];
-    clear($("pipeline")).append(...steps.map(([t, d]) => h("li", {}, h("strong", { text: t }), h("span", { text: d }))));
+    const rv = L.review || {};
+    const box = $("review-card");
+    const notes = rv.notes || [], back = rv.sent_back || [];
+    box.hidden = !(notes.length || back.length);
+    const body = clear($("review-body"));
+    if (back.length) body.append(h("p", { class: "caption flush-top", text: "Sent back to the AI before publishing, with these objections:" }),
+      h("ul", { class: "plain-list" }, ...back.slice(0, 4).map((b) => h("li", { text: plainProblem(b) }))));
+    if (notes.length) body.append(h("p", { class: "caption flush-top", text: back.length ? "Still open after the revision:" : "Published alongside the call:" }),
+      h("ul", { class: "plain-list" }, ...notes.map((n) => h("li", { text: n }))));
   }
 
-  function renderScorecard(card, latest) {
-    const box = $("sc-card");
-    if (!card) { box.hidden = true; return; }
-    box.hidden = false;
-    const ai = latest && latest.outlook;
-    const nb = (card.thresholds && card.thresholds.neutral_band) || 15;
-    const scDir = card.composite >= nb ? "bullish" : card.composite <= -nb ? "bearish" : "neutral";
-    const verdict = !ai ? "" : scDir === ai ? `Agrees with the AI's ${ai} call.`
-      : scDir === "neutral" ? `Neutral, while the AI is ${ai}: the AI is weighing context the rules don't capture, such as news and the calendar.`
-      : `Disagrees with the AI (${ai}). Treat the outlook with extra caution.`;
-    const top = card.groups.filter((g) => g.contribution != null).sort((a, b) => Math.abs(b.contribution) - Math.abs(a.contribution)).slice(0, 2);
-    clear($("sc-body")).append(
-      h("div", { class: "sc-row" },
-        h("p", { class: "sc-num" }, glyph(scDir), `${Math.round(card.composite) > 0 ? "+" : Math.round(card.composite) < 0 ? "−" : ""}${Math.abs(Math.round(card.composite))}`),
-        h("div", { class: "sc-text" },
-          h("p", {}, h("strong", { text: card.label }), h("span", { class: "muted", text: ` · −100 to +100 · updated ${rel(card.generated_at)}` })),
-          h("p", { class: "muted", text: `${verdict}${top.length ? ` Biggest influences: ${top.map((g) => `${g.name.toLowerCase()} (${g.contribution > 0 ? "+" : "−"}${Math.abs(Math.round(g.contribution))})`).join(", ")}.` : ""}` }))),
-      h("a", { class: "how-link", href: "how-it-works.html#today", text: "See every reading behind the score →" }));
+  // ---------- what changed ----------
+  function renderChanges(latest) {
+    const ch = latest && latest.changes;
+    const body = clear($("changes-body"));
+    if (!ch) {
+      $("changes-sub").textContent = latest && latest.outlook
+        ? "Change tracking starts with the agent's next call; the comparison appears here once it re-thinks."
+        : "The comparison appears after the agent's second call.";
+      return;
+    }
+    $("changes-sub").textContent = `Compared with its previous call, made ${rel(ch.since)} (${et(ch.since)}).`;
+    const o = ch.outlook, c = ch.confidence;
+    const moved = o.from !== o.to;
+    const dc = c.to - c.from;
+    const call = h("div", { class: "card" }, h("h3", { class: "card-title", text: "The call" }),
+      h("p", { class: "change-big" }, glyph(o.from), cap(o.from), h("span", { class: "arrow", "aria-hidden": "true", text: " → " }),
+        h("span", { class: "visually-hidden", text: " to " }), glyph(o.to), cap(o.to)),
+      h("p", { class: "muted", text: moved ? `It changed its mind. Confidence ${c.from}% → ${c.to}%.`
+        : `Same direction; confidence ${dc === 0 ? `unchanged at ${c.to}%` : `${dc > 0 ? "up" : "down"} from ${c.from}% to ${c.to}%`}.` }),
+      ch.scorecard ? h("p", { class: "muted", text: `Rule-based scorecard: ${signed(ch.scorecard.from)} → ${signed(ch.scorecard.to)}.` }) : null);
+    const ev = h("div", { class: "card" }, h("h3", { class: "card-title", text: "Its reasons" }));
+    const evList = (items, label) => items.length ? [h("p", { class: "caption flush-top", text: label }),
+      h("ul", { class: "plain-list" }, ...items.map((x) => h("li", {}, glyph(x.direction), " ", x.label)))] : [];
+    ev.append(...evList(ch.evidence_added || [], "Now relies on"), ...evList(ch.evidence_dropped || [], "No longer cites"));
+    if (!(ch.evidence_added || []).length && !(ch.evidence_dropped || []).length) ev.append(h("p", { class: "muted", text: "It leans on the same evidence as before, with updated values." }));
+    const pk = h("div", { class: "card" }, h("h3", { class: "card-title", text: "Its stock calls" }));
+    let any = false;
+    for (const side of ["buy", "avoid"]) {
+      const p = (ch.picks || {})[side] || { added: [], removed: [] };
+      if (p.added.length || p.removed.length) {
+        any = true;
+        pk.append(h("p", {}, h("strong", { text: side === "buy" ? "Buy: " : "Avoid: " }),
+          p.added.length ? h("span", { class: "tick-add", text: "added " + p.added.join(", ") }) : null,
+          p.added.length && p.removed.length ? "; " : "",
+          p.removed.length ? h("span", { class: "tick-rm", text: "dropped " + p.removed.join(", ") }) : null));
+      }
+    }
+    if (!any) pk.append(h("p", { class: "muted", text: "Same stocks as before." }));
+    body.append(call, ev, pk);
+  }
+  const signed = (v) => (v == null ? "—" : `${Math.round(v) > 0 ? "+" : Math.round(v) < 0 ? "−" : ""}${Math.abs(Math.round(v))}`);
+
+  // ---------- activity feed ----------
+  const clock = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday: "short", hour: "numeric", minute: "2-digit" });
+  const clockT = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" });
+  let feedAll = false;
+  function feedItems(rows) {
+    const items = [];
+    for (const r of rows) {        // oldest → newest
+      const prev = items[items.length - 1];
+      const quiet = r.kind === "check" || r.kind === "paused";
+      if (quiet && prev && prev.kind === r.kind && prev.outlook === r.outlook) { prev.rows.push(r); continue; }
+      items.push({ kind: r.kind, outlook: r.outlook, rows: [r] });
+    }
+    return items.reverse();
+  }
+  function feedText(it) {
+    const r = it.rows[it.rows.length - 1], first = it.rows[0];
+    const n = it.rows.length;
+    const when = n > 1 ? `${clock.format(parse(first.t))} – ${clockT.format(parse(r.t))} ET` : `${clock.format(parse(r.t))} ET`;
+    const extras = [];
+    const q = it.rows.reduce((a, x) => a + (x.quarantined || 0), 0);
+    if (q) extras.push(`held back ${q} suspicious headline${q === 1 ? "" : "s"}`);
+    if (it.kind === "check") {
+      return [when, `Checked the market${n > 1 ? ` ${n} times` : ""}: nothing material changed`,
+        `Kept its ${r.outlook ? `${cap(r.outlook)} ${r.confidence}%` : ""} call without asking the AI.${extras.length ? " " + cap(extras.join("; ")) + "." : ""}`];
+    }
+    if (it.kind === "paused") return [when, `AI paused${n > 1 ? ` (${n} checks)` : ""}`, "The agent kept its last call and keeps checking the data; it retries the AI on its own."];
+    if (it.kind === "error" && r.error_kind === "invalid") return [when, "Re-thought, but both drafts failed the checks", "Nothing was published; it kept its last valid call. The decision log records why each draft was rejected."];
+    if (it.kind === "error") return [when, "Tried to re-think, but the AI was unavailable", `${OUTAGE[r.error_kind] ? cap(OUTAGE[r.error_kind]) : "Error"}. It kept its last valid call and backed off before retrying.`];
+    if (it.kind === "failed") return [when, "Run failed", "No usable market data this time; the page kept the previous data and call."];
+    const [trig] = triggerLabel(r.reason);
+    const changed = r.prev_outlook && r.prev_outlook !== r.outlook;
+    const head = changed ? `${trig}: changed its call to ${cap(r.outlook)}` : r.prev_outlook ? `${trig}: re-thought and kept ${cap(r.outlook)}` : `${trig}: made its first call, ${cap(r.outlook)}`;
+    const bits = [changed ? `${cap(r.prev_outlook)} ${r.prev_confidence}% → ${cap(r.outlook)} ${r.confidence}%`
+      : r.prev_confidence != null ? `Confidence ${r.prev_confidence}% → ${r.confidence}%` : `Confidence ${r.confidence}%`];
+    if (r.verdict && r.verdict !== "approved") bits.push(`reviewer: ${r.verdict}`);
+    else if (r.attempts > 1) bits.push("revised once after the checks");
+    if (r.picks_changed) bits.push(`${r.picks_changed} new stock call${r.picks_changed === 1 ? "" : "s"}`);
+    return [when, head, cap(bits.concat(extras).join(" · ")) + "."];
+  }
+  function renderActivity(activity, latest) {
+    const rows = (activity && activity.rows) || [];
+    const stats = clear($("activity-stats"));
+    const dayAgo = Date.now() - 24 * 3600 * 1000;
+    const day = rows.filter((r) => parse(r.t).getTime() >= dayAgo);
+    const count = (k) => day.filter((r) => r.kind === k).length;
+    const changed = day.filter((r) => r.kind === "update" && r.prev_outlook && r.prev_outlook !== r.outlook).length;
+    const tiles = [
+      ["Market checks", String(day.length), "In the last 24 hours, one every 15 minutes"],
+      ["Times it re-thought", String(count("update")), "Asked the AI only when the data had moved enough"],
+      ["Changed its mind", String(changed), "Re-thinks that ended in a different call"],
+      ["Problems", String(count("error") + count("failed")), count("error") + count("failed") ? "AI or data outages; the last valid call stayed up" : "None in the last 24 hours"],
+    ];
+    for (const [k, v, d] of tiles) stats.append(h("div", { class: "stat" }, h("p", { class: "k", text: k }), h("p", { class: "v", text: v }), h("p", { class: "d", text: d })));
+    const feed = clear($("feed"));
+    if (!rows.length) {
+      feed.append(h("li", { class: "empty", text: "The activity log starts with the next run." }));
+      $("feed-more").hidden = true;
+      return;
+    }
+    const items = feedItems(rows);
+    const shown = feedAll ? items : items.slice(0, 10);
+    for (const it of shown) {
+      const [when, head, detail] = feedText(it);
+      feed.append(h("li", { class: `ev ev-${it.kind}` },
+        h("span", { class: "ev-dot", "aria-hidden": "true" }),
+        h("div", {}, h("p", { class: "ev-when", text: when }), h("p", { class: "ev-head", text: head }), h("p", { class: "ev-detail", text: detail }))));
+    }
+    const more = $("feed-more");
+    more.hidden = feedAll || items.length <= 10;
+    more.onclick = () => { feedAll = true; renderActivity(activity, latest); };
+  }
+
+  // ---------- self-checks ----------
+  const LAYER = {
+    validator: ["Hard rules", "Rejects the answer outright"],
+    reviewer: ["Reviewer", "Sends the draft back once"],
+    "input guard": ["Input guard", "Keeps untrusted text inert"],
+  };
+  function renderChecks(ev) {
+    const stats = clear($("checks-stats"));
+    const g = (ev && ev.guardrails) || null;
+    const dm = (ev && ev.decisions) || {};
+    const rg = dm.regression || {};
+    const pct = (v) => (v == null ? "—" : `${fmtNum(v, 0)}%`);
+    const reasons = dm.sent_back_reasons || {};
+    const why = Object.entries({ rules: "a hard rule", reviewer: "the reviewer", schema: "bad format" })
+      .filter(([k]) => reasons[k]).map(([k, t]) => `${reasons[k]} by ${t}`).join(", ");
+    const tiles = [
+      ["Safety tests passed", g ? `${g.passed}/${g.total}` : "—", "Known-bad answers and inputs it must catch; rerun on every update"],
+      ["First drafts accepted", pct(dm.first_draft_pass_rate), dm.published ? `Of ${dm.published} published calls in ${dm.window_days} days` : "Builds up as the agent makes calls"],
+      ["Sent back for revision", pct(dm.sent_back_rate), why ? `Caught ${why}` : "Drafts returned to the AI with reasons"],
+      ["Past calls still valid", pct(rg.still_valid_rate), rg.checked ? `${rg.still_valid} of ${rg.checked} re-checked against today's rules; ${rg.prompt_reproduced} rebuilt exactly from the log` : "Every logged call is re-checked on each run"],
+      ["AI response time", dm.avg_latency_s != null ? `${fmtNum(dm.avg_latency_s, 0)} s` : "—", "Average time for the AI to answer, revisions included"],
+    ];
+    for (const [k, v, d] of tiles) stats.append(h("div", { class: "stat" }, h("p", { class: "k", text: k }), h("p", { class: "v", text: v }), h("p", { class: "d", text: d })));
+
+    const list = clear($("guard-list"));
+    $("guard-count").textContent = g ? `· ${g.passed} of ${g.total} passing` : "";
+    if (g) {
+      for (const [layer, [name, effect]] of Object.entries(LAYER)) {
+        const cases = g.cases.filter((c) => c.layer === layer && c.expected === "caught");
+        if (!cases.length) continue;
+        list.append(h("li", {}, h("strong", { text: `${name}` }), h("span", { class: "muted", text: ` · ${effect}` }),
+          h("span", { class: "cl-ex", text: cases.slice(0, 4).map((c) => c.name.replace(/^Headline: /, "")).join(" · ") })));
+      }
+      const fp = g.cases.filter((c) => c.expected === "allowed");
+      if (fp.length) list.append(h("li", {}, h("strong", { text: "No false alarms" }), h("span", { class: "muted", text: " · Ordinary text must pass" }),
+        h("span", { class: "cl-ex", text: fp.map((c) => c.name.replace(/^Benign: /, "")).join(" · ") })));
+      clear($("guard-table")).append(h("div", { class: "tbl-wrap" }, h("table", { class: "tbl tbl-text" },
+        h("thead", {}, h("tr", {}, ...["Test", "Checked by", "Should be", "Result"].map((t) => h("th", { scope: "col", text: t })))),
+        h("tbody", {}, ...g.cases.map((c) => h("tr", {}, h("td", { text: c.name }), h("td", { text: (LAYER[c.layer] || [c.layer])[0] }),
+          h("td", { text: c.expected }), h("td", { text: c.passed ? "✓ Pass" : "✕ Fail" })))))));
+    }
+
+    const rec = clear($("checks-recent"));
+    const days = (dm.by_day || []).slice(-7).reverse();
+    if (!days.length) { rec.append(h("p", { class: "empty", text: "The decision log fills up as the agent makes calls." })); return; }
+    rec.append(h("div", { class: "tbl-wrap" }, h("table", { class: "tbl" },
+      h("thead", {}, h("tr", {}, ...["Day", "AI calls", "Published", "Revised", "Failed"].map((t) => h("th", { scope: "col", text: t })))),
+      h("tbody", {}, ...days.map((d) => h("tr", {}, h("td", { text: utcDay.format(parse(d.date)) }), h("td", { text: String(d.calls) }),
+        h("td", { text: String(d.published) }), h("td", { text: String(d.sent_back) }), h("td", { text: String(d.failed) })))))),
+      h("p", { class: "caption", text: `Every call is logged with its exact inputs and replayable (prompt version ${ev.prompt_version}).` }));
   }
 
   // ---------- stock picks ----------
@@ -323,11 +503,12 @@
     const lo = Math.min(...vals), hi = Math.max(...vals);
     const pad = (hi - lo) * 0.08 || 1, a = lo - pad, b = hi + pad;
     const pos = (v) => ((v - a) / (b - a)) * 100;
-    const up = p.predicted >= (now ?? p.base);
+    const ref = now ?? p.base;
+    const tone = Math.abs(p.predicted - ref) < ref * 0.0005 ? "neutral" : p.predicted > ref ? "bullish" : "bearish";
     return h("div", { class: "rng", role: "img", "aria-label": `Likely close between ${money(p.low)} and ${money(p.high)}; predicted ${money(p.predicted)}${now != null ? `; now ${money(now)}` : ""}.` },
       h("span", { class: "rng-band", style: `left:${pos(p.low)}%;width:${pos(p.high) - pos(p.low)}%` }),
       now != null ? h("span", { class: "rng-now", style: `left:${pos(now)}%` }) : null,
-      h("span", { class: `rng-pred ${up ? "bullish" : "bearish"}`, style: `left:${pos(p.predicted)}%` }));
+      h("span", { class: `rng-pred ${tone}`, style: `left:${pos(p.predicted)}%` }));
   }
   function pickItem(p, quotes, side) {
     const q = quotes[p.ticker];
@@ -338,62 +519,70 @@
       h("div", { class: "pick-head" },
         h("a", { class: "tkr", href: url, target: "_blank", rel: "noopener", "aria-label": `${p.ticker}, ${p.name}: open on Yahoo Finance in a new tab` },
           p.ticker, h("span", { class: "ext", "aria-hidden": "true", text: "↗" })),
-        h("span", { class: "pick-name", text: `${p.name}${p.sector ? " · " + p.sector : ""}` }),
+        h("span", { class: "pick-name", text: p.name }),
         side === "avoid" && p.kind ? h("span", { class: `tag ${p.kind === "too uncertain" ? "tag-unc" : "tag-down"}`, text: p.kind === "too uncertain" ? "Too uncertain" : "Likely to fall" }) : null),
-      h("dl", { class: "pick-nums" },
-        h("div", {}, h("dt", { text: "Now" }), h("dd", {}, money(now), chg != null ? h("span", { class: "muted", text: ` ${fmtPct(chg)}` }) : null)),
-        h("div", {}, h("dt", { text: "Predicted close" }), h("dd", {}, h("strong", { text: money(p.predicted) }), h("span", { class: "muted", text: ` ${fmtPct(exp)}` }))),
-        h("div", {}, h("dt", { text: "Likely range" }), h("dd", { text: `${money(p.low)} – ${money(p.high)}` }))),
-      rangeBar(p, now),
       h("p", { class: "claim", text: p.reason }),
-      (p.citations || []).length ? chips(p.citations) : null);
+      (p.citations || []).length ? chips(p.citations) : null,
+      h("p", { class: "pick-line" },
+        "Predicted close ", h("strong", { text: money(p.predicted) }), h("span", { class: "muted", text: ` (${fmtPct(exp)})` }),
+        h("span", { class: "muted", text: ` · likely ${money(p.low)} – ${money(p.high)} · now ${money(now)}${chg != null ? ` (${fmtPct(chg)} today)` : ""}` })),
+      rangeBar(p, now));
   }
   function renderPicks(latest, stocks) {
     const cur = currentPicks(latest, stocks);
-    $("picks").hidden = !cur;
+    $("calls").hidden = !cur;
     if (!cur) return;
     const { set, fromAi } = cur;
     const quotes = (stocks && stocks.quotes) || {};
     const day = set.target_session ? sessionDay(set.target_session) : "the next session";
-    const who = fromAi ? `Chosen by the AI ${rel(set.made_at)}` : "Top-ranked by the stock screen while the AI's picks for this session are pending";
-    $("picks-sub").textContent = `${who}, from a shortlist of the strongest, weakest and most volatile of ${stocks && stocks.scored ? stocks.scored : "the ~500"} S&P 500 stocks. Predicted closes are for ${day}. Select a ticker to open it on Yahoo Finance.`;
+    $("picks-sub").textContent = (fromAi
+      ? `Chosen by the agent ${rel(set.made_at)}, alongside its market call, from S&P 500 stocks only. Each call gives its reason and the data behind it.`
+      : "The agent's calls for this session are still to come; until then these are the top picks of its rule-based stock screen.")
+      + ` Predicted closes are for ${day}. Select a ticker to open it on Yahoo Finance.`;
     for (const side of ["buy", "avoid"]) {
       const list = clear($(`${side}-list`));
       const items = set[side] || [];
       items.forEach((p) => list.append(pickItem(p, quotes, side)));
-      if (!items.length) list.append(h("li", { class: "empty", text: side === "buy" ? "No buys this session: nothing on the shortlist looks strong enough." : "None." }));
+      if (!items.length) list.append(h("li", { class: "empty", text: side === "buy" ? "No buys this session: nothing looked strong enough." : "None." }));
       $(`${side}-count`).textContent = items.length ? `· ${items.length}` : "";
     }
-    $("picks-key").textContent = "Each bar is the likely closing range (about 2 days in 3 close inside it). The colored dot is the predicted close; the dark line is the price now. "
-      + "Predicted closes come from a fixed formula: the expected S&P 500 move, how strongly the stock follows the index, and the direction of the pick.";
-    renderPicksRecord(stocks && stocks.record);
+    $("picks-key").textContent = "Bars show the likely closing range (about 2 days in 3 close inside it); the colored dot is the predicted close and the dark line the price now. "
+      + "The agent chooses the stocks; predicted closes come from a fixed formula using its market call, how closely each stock follows the index, and the direction of the call.";
+  }
+  function rateCell(x, nKey = "n") {
+    if (!x || x.right_rate == null) return "—";
+    return `${fmtNum(x.right_rate, 0)}%` + (x[nKey] != null ? ` (n=${x[nKey]}${x.ci_low != null ? `, ${fmtNum(x.ci_low, 0)}–${fmtNum(x.ci_high, 0)}%` : ""})` : "");
   }
   function renderPicksRecord(rec) {
     const box = clear($("picks-record"));
     if (!rec || !rec.sessions) {
-      box.append(h("p", { class: "caption", text: "Picks are graded after every close: a buy is right if it beats the S&P 500 that day, and an avoid is right if it trails it. Each predicted close is compared with the actual close. The first results appear after the next session." + (rec && rec.pending ? ` ${rec.pending} picks are waiting to be graded.` : "") }));
+      box.append(h("p", { class: "caption flush-top", text: "Stock calls are graded after every close: a buy is right if it beats the S&P 500, an avoid is right if it trails it. "
+        + "They are compared with picking S&P 500 stocks at random and with the rule-based screen's own top picks, so skill can be told apart from luck. The first results appear after the next session."
+        + (rec && rec.pending ? ` ${rec.pending} calls are waiting to be graded.` : "") }));
       return;
     }
-    const a = rec.all;
-    const tiles = [
-      ["Buys that beat the S&P 500", a.buy.right_rate, "%", a.buy.n ? `${a.buy.n} graded · average ${fmtPct(a.buy.avg_vs_sp500)} vs the S&P 500` : "None graded yet"],
-      ["Avoids that trailed the S&P 500", a.avoid.right_rate, "%", a.avoid.n ? `${a.avoid.n} graded · average ${fmtPct(a.avoid.avg_vs_sp500)} vs the S&P 500` : "None graded yet"],
-      ["Closes inside the likely range", a.in_range_rate, "%", `Over ${rec.sessions} session${rec.sessions === 1 ? "" : "s"}; about 68% is expected`],
-      ["Average miss on the predicted close", a.avg_close_error_pct, "%", "Gap between predicted and actual close"],
-    ];
-    box.append(h("div", { class: "grid stats" }, ...tiles.map(([k, v, u, d]) => h("div", { class: "stat" },
-      h("p", { class: "k", text: k }), h("p", { class: "v", text: v == null ? "—" : `${fmtNum(v, Number.isInteger(v) ? 0 : 2)}${u}` }), h("p", { class: "d", text: d })))));
+    const a = rec.all, b = rec.baselines || {}, r = b.random || {}, sc = b.screen || {}, l = rec.all_5d || {};
+    box.append(h("p", { class: "caption flush-top", text: `Over ${rec.sessions} graded session${rec.sessions === 1 ? "" : "s"}. Percentages are how often the call was right; ranges in brackets are 95% confidence intervals.` }),
+      h("div", { class: "tbl-wrap" }, h("table", { class: "tbl" },
+        h("thead", {}, h("tr", {}, ...["", "Buys that beat the S&P 500", "Avoids that trailed it"].map((t) => h("th", { scope: "col", text: t })))),
+        h("tbody", {},
+          h("tr", { class: "hl" }, h("th", { scope: "row", text: "The agent, next day" }), h("td", { text: rateCell(a.buy) }), h("td", { text: rateCell(a.avoid) })),
+          h("tr", {}, h("th", { scope: "row", text: "The agent, over 5 sessions" }), h("td", { text: rateCell(l.buy) }), h("td", { text: rateCell(l.avoid) })),
+          h("tr", {}, h("th", { scope: "row", text: "Random S&P 500 stocks" }), h("td", { text: r.buy_right_rate == null ? "—" : `${fmtNum(r.buy_right_rate, 0)}%` }),
+            h("td", { text: r.avoid_right_rate == null ? "—" : `${fmtNum(r.avoid_right_rate, 0)}%` })),
+          h("tr", {}, h("th", { scope: "row", text: "Screen's top picks, no AI" }), h("td", { text: rateCell(sc.buy) }), h("td", { text: rateCell(sc.avoid) }))))),
+      h("p", { class: "caption", text: `Predicted closes: ${a.in_range_rate == null ? "—" : a.in_range_rate + "%"} landed inside the likely range (about 68% is expected); average miss ${a.avg_close_error_pct == null ? "—" : fmtNum(a.avg_close_error_pct) + "%"}.` }));
     const last = rec.last_session;
-    if (last && last.rows && last.rows.length) box.append(h("div", { class: "tbl-wrap" }, h("table", { class: "tbl" },
-      h("caption", { class: "tbl-cap", text: `Last graded session: ${sessionDay(last.date)}` }),
-      h("thead", {}, h("tr", {}, ...["Stock", "Call", "Predicted", "Actual", "Day", "vs S&P 500", "Result"].map((t) => h("th", { scope: "col", text: t })))),
-      h("tbody", {}, ...last.rows.map((r) => h("tr", {},
-        h("td", {}, h("a", { href: `https://finance.yahoo.com/quote/${encodeURIComponent(r.symbol)}`, target: "_blank", rel: "noopener", text: r.ticker })),
-        h("td", { text: r.side === "buy" ? "Buy" : "Avoid" }),
-        h("td", { text: money(r.predicted) }), h("td", { text: money(r.actual) }),
-        h("td", { text: fmtPct(r.return_pct) }),
-        h("td", { text: r.sp500_pct == null ? "—" : fmtPct(r.return_pct - r.sp500_pct) }),
-        h("td", { text: r.right == null ? "—" : r.right ? "✓ Right" : "✗ Wrong" })))))));
+    if (last && last.rows && last.rows.length) box.append(h("details", { class: "table-view" }, h("summary", { text: `Show the last graded session (${sessionDay(last.date)})` }),
+      h("div", { class: "tbl-wrap" }, h("table", { class: "tbl" },
+        h("thead", {}, h("tr", {}, ...["Stock", "Call", "Predicted", "Actual", "Day", "vs S&P 500", "Result"].map((t) => h("th", { scope: "col", text: t })))),
+        h("tbody", {}, ...last.rows.map((x) => h("tr", {},
+          h("td", {}, h("a", { href: `https://finance.yahoo.com/quote/${encodeURIComponent(x.symbol)}`, target: "_blank", rel: "noopener", text: x.ticker })),
+          h("td", { text: x.side === "buy" ? "Buy" : "Avoid" }),
+          h("td", { text: money(x.predicted) }), h("td", { text: money(x.actual) }),
+          h("td", { text: fmtPct(x.return_pct) }),
+          h("td", { text: x.sp500_pct == null ? "—" : fmtPct(x.return_pct - x.sp500_pct) }),
+          h("td", { text: x.right == null ? "—" : x.right ? "✓ Right" : "✕ Wrong" }))))))));
   }
 
   // ---------- citations ----------
@@ -454,6 +643,18 @@
       }
       if (!upcoming.length) cats.append(h("li", {}, h("p", { class: "claim muted", text: "No scheduled releases in the next two weeks." })));
     }
+  }
+
+  // ---------- evidence drawer ----------
+  function renderEvidence(latest, snapshot, health) {
+    const facts = (latest && latest.facts) || [];
+    const kinds = facts.reduce((a, f) => ((a[f.kind] = (a[f.kind] || 0) + 1), a), {});
+    const srcs = Object.values((health && health.sources) || {}).filter((x) => x.status !== "disabled").length;
+    $("evidence-summary").textContent = facts.length
+      ? `Show all ${facts.length} data points from ${srcs || "its"} sources: market data, ${kinds.stock || 0} stocks, ${(kinds.headline || 0) + (kinds.stock_news || 0)} headlines and ${kinds.event || 0} scheduled events`
+      : "Show the market data, headlines and sources";
+    renderMarkets(snapshot);
+    renderSources(latest, health);
   }
 
   // ---------- markets ----------
@@ -599,42 +800,43 @@
   const hideTip = () => { tip().hidden = true; };
 
   // ---------- track record ----------
-  function renderTrack(history, acc) {
+  function renderTrack(history, acc, stocks) {
     $("method").textContent = acc ? acc.method : "Accuracy is computed once official calls have been scored.";
     const stats = clear($("accuracy-stats"));
     const w = (acc && acc.windows) || {};
-    for (const [key, label] of [["30d", "Hit rate · 30 days"], ["90d", "Hit rate · 90 days"], ["all", "Hit rate · all time"]]) {
-      const x = w[key] || {};
-      const has = x.n > 0;
-      const better = has && x.baseline_bullish_hit_rate != null ? x.hit_rate - x.baseline_bullish_hit_rate : null;
-      stats.append(h("div", { class: "stat" },
-        h("p", { class: "k", text: label }),
-        h("p", { class: "v", text: has ? `${fmtNum(x.hit_rate, 0)}%` : "—" }),
-        h("p", { class: "d", text: has
-          ? `${x.n} scored call${x.n === 1 ? "" : "s"} · always-bullish baseline ${fmtNum(x.baseline_bullish_hit_rate, 0)}%${better != null ? (better >= 0 ? " (beating it)" : " (trailing it)") : ""}`
-          : "No scored calls yet" })));
-    }
+    const all = w.all || {}, m30 = w["30d"] || {};
+    const hr = (x) => (x.n > 0 ? `${fmtNum(x.hit_rate, 0)}%` : "—");
+    const vsBase = (x) => {
+      if (!(x.n > 0) || x.baseline_bullish_hit_rate == null) return "";
+      const diff = x.hit_rate - x.baseline_bullish_hit_rate;
+      const sig = x.beats_baseline_significantly ? ", by more than luck would explain" : x.n < 30 ? "; too few calls to tell skill from luck" : "";
+      return ` · always saying "bullish" scored ${fmtNum(x.baseline_bullish_hit_rate, 0)}% (${diff >= 0 ? "beating" : "trailing"} it${sig})`;
+    };
+    const tiles = [
+      ["Right · all time", hr(all), all.n > 0 ? `${all.n} graded call${all.n === 1 ? "" : "s"}, 95% range ${fmtNum(all.ci_low, 0)}–${fmtNum(all.ci_high, 0)}%${vsBase(all)}` : "No graded calls yet. One call per session is graded after the close."],
+      ["Right · last 30 days", hr(m30), m30.n > 0 ? `${m30.n} graded call${m30.n === 1 ? "" : "s"}${vsBase(m30)}` : "No graded calls in the last 30 days"],
+      ["Confidence honesty", all.brier == null ? "—" : fmtNum(all.brier, 2), "Brier score: 0 is perfect, 0.25 is a coin flip; lower is better"],
+    ];
     const sw = acc && acc.scorecard && acc.scorecard.windows && acc.scorecard.windows.all;
-    stats.append(h("div", { class: "stat" }, h("p", { class: "k", text: "Scorecard hit rate · all time" }),
-      h("p", { class: "v", text: sw && sw.n ? `${fmtNum(sw.hit_rate, 0)}%` : "—" }),
-      h("p", { class: "d", text: sw && sw.n ? `${sw.n} graded day${sw.n === 1 ? "" : "s"} · the rule-based cross-check` : "Rule-based cross-check; no graded days yet" })));
-    stats.append(h("div", { class: "stat" }, h("p", { class: "k", text: "Awaiting score" }),
-      h("p", { class: "v", text: String((acc && acc.pending) || 0) }), h("p", { class: "d", text: "Scored after the session closes" })));
+    tiles.push(["Rule-based scorecard", sw && sw.n ? `${fmtNum(sw.hit_rate, 0)}%` : "—", sw && sw.n ? `Right on ${sw.n} graded day${sw.n === 1 ? "" : "s"}: the no-AI comparison` : "The no-AI comparison; no graded days yet"]);
+    tiles.push(["Waiting to be graded", String((acc && acc.pending) || 0), "Graded after the session closes"]);
+    for (const [k, v, d] of tiles) stats.append(h("div", { class: "stat" }, h("p", { class: "k", text: k }), h("p", { class: "v", text: v }), h("p", { class: "d", text: d })));
+    renderPicksRecord(stocks && stocks.record);
 
     renderHistoryChart((history && history.outlooks) || []);
     renderCalibration((acc && acc.calibration) || []);
 
     const recent = clear($("recent-calls"));
     const rows = (acc && acc.recent) || [];
-    if (!rows.length) { recent.append(h("p", { class: "empty", text: "The first official call is recorded before the next session opens and scored after it closes." })); return; }
+    if (!rows.length) { recent.append(h("p", { class: "empty", text: "The call made just before the next open is the one graded, after that session closes." })); return; }
     recent.append(h("div", { class: "tbl-wrap" }, h("table", { class: "tbl" },
-      h("thead", {}, h("tr", {}, ...["Session", "Call", "Conf.", "SPY", "Result"].map((t) => h("th", { scope: "col", text: t })))),
+      h("thead", {}, h("tr", {}, ...["Session", "Call", "Confidence", "S&P 500 (SPY)", "Result"].map((t) => h("th", { scope: "col", text: t })))),
       h("tbody", {}, ...rows.slice(0, 10).map((r) => h("tr", {},
         h("td", { text: r.session_date }),
         h("td", {}, glyph(r.outlook), " ", cap(r.outlook)),
         h("td", { text: `${r.confidence}%` }),
         h("td", { text: r.return_pct == null ? "—" : fmtPct(r.return_pct) }),
-        h("td", { text: r.hit == null ? "Pending" : r.hit ? "✓ Hit" : "✗ Miss" })))))));
+        h("td", { text: r.hit == null ? "Pending" : r.hit ? "✓ Right" : "✕ Wrong" })))))));
   }
 
   function renderHistoryChart(items) {
@@ -778,6 +980,20 @@
     return cap(r);
   }
   function renderHealth(health, latest) {
+    const al = clear($("alerts"));
+    for (const x of (health && health.alerts) || []) {
+      al.append(h("div", { class: "banner crit", role: "status" }, h("span", { class: "icon", "aria-hidden": "true", text: "!" }),
+        h("span", {}, h("strong", { text: x.title + ". " }), x.detail || "")));
+    }
+    const dq = ((health && health.data_quality) || {}).issues || [];
+    const qn = ((health && health.quarantined) || {}).items || [];
+    $("dq-card").hidden = !(dq.length || qn.length);
+    const dqb = clear($("dq-body"));
+    if (dq.length) dqb.append(h("p", { class: "caption flush-top", text: "Readings that failed an automated sanity check. The AI was told not to lean on them:" }),
+      h("ul", { class: "plain-list" }, ...dq.map((i) => h("li", {}, h("strong", { text: i.item + ": " }), i.problem))));
+    if (qn.length) dqb.append(h("p", { class: "caption flush-top", text: "Headlines held back because they read like instructions to an AI, not news:" }),
+      h("ul", { class: "plain-list" }, ...qn.map((i) => h("li", {}, safeUrl(i.url) ? h("a", { href: i.url, rel: "noopener nofollow", target: "_blank", text: i.text }) : i.text,
+        h("span", { class: "muted", text: ` · ${i.source}` })))));
     const stats = clear($("health-stats"));
     const a = (health && health.agent) || {};
     const runs = (health && health.runs) || [];
@@ -787,8 +1003,8 @@
     const modelState = !a.llm_enabled ? "Paused" : coolingUntil ? "Paused" : (latest && latest.model_status && latest.model_status.available === false) ? "Unavailable" : "Working";
     const tiles = [
       ["Last update", rel(a.last_run_at), a.last_status === "ok" ? "Everything worked" : a.last_status === "degraded" ? "Worked, with some data or the AI missing" : "Failed", a.last_status],
-      ["AI analyst", modelState, coolingUntil ? `Retrying after ${et(coolingUntil)}` : "Ready", null],
-      ["Last AI outlook", latest ? rel(latest.generated_at) : "—", last.llm ? humanReason(last.llm.reason) : "", null],
+      ["AI model", modelState, coolingUntil ? `Retrying after ${et(coolingUntil)}` : "Ready", null],
+      ["Last call", latest ? rel(latest.generated_at) : "—", last.llm ? humanReason(last.llm.reason) : "", null],
       ["Schedule", "Every 15 min", "Around the clock, every day", null],
     ];
     for (const [k, v, d, st] of tiles) {

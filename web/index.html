@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>US Market Outlook</title>
-  <meta name="description" content="A sourced outlook on the US stock market and S&amp;P 500 stocks to buy and avoid, refreshed every 15 minutes.">
+  <title>US Market Outlook Agent</title>
+  <meta name="description" content="An autonomous AI agent that reads US market data every 15 minutes, makes a cited call on the market and S&amp;P 500 stocks, checks itself and grades its own track record.">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
@@ -20,19 +20,19 @@
 
   <header class="nav" role="banner">
     <div class="nav-inner">
-      <a class="brand" href="#top" aria-label="US Market Outlook, top of page">
+      <a class="brand" href="#top" aria-label="Market Outlook Agent, top of page">
         <svg aria-hidden="true" viewBox="0 0 32 32" width="22" height="22"><rect width="32" height="32" rx="8" fill="currentColor"/><path d="M7 21l6-6 4 4 8-9" stroke="var(--bg)" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <span>Market Outlook</span>
+        <span>Market Outlook Agent</span>
       </a>
       <nav id="site-menu" aria-label="Sections">
         <ul class="nav-links">
-          <li><a href="#outlook">Outlook</a></li>
-          <li><a href="#picks">Stock picks</a></li>
-          <li><a href="#model">Model</a></li>
-          <li><a href="#markets">Markets</a></li>
-          <li><a href="#history">Track record</a></li>
-          <li><a href="#sources">Sources</a></li>
-          <li><a href="#health">Status</a></li>
+          <li><a href="#outlook">Current call</a></li>
+          <li><a href="#why">Why</a></li>
+          <li><a href="#activity">Activity</a></li>
+          <li><a href="#track">Track record</a></li>
+          <li><a href="#calls">Stock calls</a></li>
+          <li><a href="#checks">Self-checks</a></li>
+          <li><a href="#evidence">Evidence</a></li>
           <li><a href="how-it-works.html">How it works</a></li>
         </ul>
       </nav>
@@ -49,7 +49,9 @@
     <div id="banner" class="banner" role="status" aria-live="polite" hidden></div>
 
     <section id="outlook" class="hero" aria-labelledby="hero-title">
-      <p class="eyebrow" id="hero-eyebrow">US stock market outlook</p>
+      <p class="agent-badge"><span class="pulse" id="agent-pulse" aria-hidden="true"></span><span id="agent-state">Autonomous AI agent</span></p>
+      <p class="purpose">An AI agent that watches the US stock market around the clock. Every 15 minutes it reads about 150 data points, decides whether anything important has changed, makes a call with every claim tied to its source, has that call checked, and grades itself after the market closes.</p>
+      <p class="eyebrow" id="hero-eyebrow">Its current call on the US stock market</p>
       <h1 id="hero-title" class="hero-title"><span id="hero-word">Loading…</span></h1>
       <div class="confidence" id="confidence" hidden>
         <div class="meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-labelledby="confidence-label">
@@ -57,128 +59,73 @@
           <div class="meter-mid" aria-hidden="true"></div>
         </div>
         <p id="confidence-label" class="confidence-label"></p>
+        <p id="confidence-meaning" class="confidence-meaning"></p>
       </div>
       <p class="hero-meta" id="hero-meta"></p>
       <p class="hero-note" id="model-note" hidden></p>
     </section>
 
-    <section class="section reveal" aria-labelledby="summary-title">
-      <h2 id="summary-title" class="visually-hidden">Summary</h2>
+    <section class="section loop-section" aria-labelledby="loop-title">
+      <h2 id="loop-title" class="section-title small-title">How this call was made</h2>
+      <p class="section-sub">The latest pass through the agent's loop. Each step is done by the agent on its own, with no human in between.</p>
+      <ol class="loop" id="loop"></ol>
+    </section>
+
+    <section id="why" class="section reveal" aria-labelledby="why-title">
+      <h2 id="why-title" class="section-title">Why it thinks so</h2>
       <p class="summary" id="summary"></p>
       <div class="chips" id="summary-cites" aria-label="Sources for the summary"></div>
       <p class="uncertainty" id="uncertainty"></p>
-    </section>
 
-    <section id="picks" class="section reveal" aria-labelledby="picks-title">
-      <h2 id="picks-title" class="section-title">Stocks to buy and avoid</h2>
-      <p class="section-sub" id="picks-sub">S&amp;P 500 stocks only. Select a ticker to open it on Yahoo Finance.</p>
-      <div class="grid two picks-grid">
-        <div class="card">
-          <h3 class="card-title"><span class="glyph bullish" aria-hidden="true">▲</span> Buy <span class="muted" id="buy-count"></span></h3>
-          <ol class="picks" id="buy-list"></ol>
-        </div>
-        <div class="card">
-          <h3 class="card-title"><span class="glyph bearish" aria-hidden="true">▼</span> Avoid <span class="muted" id="avoid-count"></span></h3>
-          <ol class="picks" id="avoid-list"></ol>
-        </div>
-      </div>
-      <p class="caption" id="picks-key"></p>
-      <div class="card">
-        <h3 class="card-title">How the picks have done</h3>
-        <div id="picks-record"></div>
-      </div>
-    </section>
-
-    <section id="model" class="section reveal" aria-labelledby="model-title">
-      <h2 id="model-title" class="section-title">How the model made this call</h2>
-      <p class="section-sub">The system gathers the data and computes every number. The AI then weighs the evidence and must back every claim with a data point shown here. <a href="how-it-works.html">See how it works, with charts →</a></p>
-
-      <div class="card">
-        <h3 class="card-title">Balance of evidence <span class="muted">· the reasons the AI gave</span></h3>
+      <div class="card balance-card">
         <div id="balance"></div>
+        <p class="second-opinion" id="second-opinion" hidden></p>
       </div>
 
-      <div class="card" id="sc-card" hidden>
-        <h3 class="card-title">Cross-check: the signal scorecard <span class="muted">· fixed rules, updated every 15 minutes</span></h3>
-        <div id="sc-body"></div>
-      </div>
-
-      <div class="grid stats" id="model-stats"></div>
-
-      <div class="grid two">
-        <div class="card">
-          <h3 class="card-title" id="conf-title">What the confidence means</h3>
-          <div id="conf-scale"></div>
-        </div>
-        <div class="card">
-          <h3 class="card-title">How this call is graded</h3>
-          <div id="grading"></div>
-        </div>
-      </div>
-
-      <div class="card">
-        <h3 class="card-title">From market data to outlook</h3>
-        <ol class="pipeline" id="pipeline"></ol>
-      </div>
-    </section>
-
-    <section class="section reveal" aria-labelledby="drivers-title">
-      <h2 id="drivers-title" class="section-title">What's driving it</h2>
-      <p class="section-sub">Select a source under any reason to see the number behind it and when it was recorded.</p>
+      <h3 class="group-title">The reasons it gave <span class="muted">· select a source to see the number behind it</span></h3>
       <ol class="cards drivers" id="drivers"></ol>
-    </section>
 
-    <section class="section reveal two-col" aria-label="Risks and catalysts">
-      <div>
-        <h2 class="section-title">Key risks</h2>
-        <ul class="cards compact" id="risks"></ul>
+      <div class="card review-card" id="review-card" hidden>
+        <h3 class="card-title">What the checks flagged</h3>
+        <div id="review-body"></div>
       </div>
-      <div>
-        <h2 class="section-title">Upcoming catalysts</h2>
-        <ul class="cards compact" id="catalysts"></ul>
-      </div>
-    </section>
 
-    <section id="markets" class="section reveal" aria-labelledby="markets-title">
-      <h2 id="markets-title" class="section-title">Markets right now</h2>
-      <p class="section-sub" id="markets-sub"></p>
-
-      <h3 class="group-title">Indices</h3>
-      <div class="grid quotes" id="g-index"></div>
-
-      <h3 class="group-title">Sectors <span class="muted">· change today</span></h3>
-      <div class="heat" id="g-sector" role="list"></div>
-      <p class="caption" id="breadth"></p>
-
-      <div class="grid two">
+      <div class="two-col">
         <div>
-          <h3 class="group-title">Rates</h3>
-          <div class="card" id="g-rates"></div>
+          <h3 class="group-title">Risks it is watching</h3>
+          <ul class="cards compact" id="risks"></ul>
         </div>
         <div>
-          <h3 class="group-title">Volatility</h3>
-          <div class="grid quotes one" id="g-volatility"></div>
+          <h3 class="group-title">Events ahead</h3>
+          <ul class="cards compact" id="catalysts"></ul>
         </div>
       </div>
-
-      <h3 class="group-title">Futures</h3>
-      <div class="grid quotes" id="g-futures"></div>
-
-      <h3 class="group-title">Commodities, dollar &amp; crypto</h3>
-      <div class="grid quotes" id="g-macro"></div>
-
-      <h3 class="group-title">Headlines</h3>
-      <ul class="card news" id="news"></ul>
     </section>
 
-    <section id="history" class="section reveal" aria-labelledby="history-title">
-      <h2 id="history-title" class="section-title">Track record</h2>
+    <section id="changes" class="section reveal" aria-labelledby="changes-title">
+      <h2 id="changes-title" class="section-title">What changed since its last call</h2>
+      <p class="section-sub" id="changes-sub"></p>
+      <div class="grid two" id="changes-body"></div>
+    </section>
+
+    <section id="activity" class="section reveal" aria-labelledby="activity-title">
+      <h2 id="activity-title" class="section-title">What the agent has been doing</h2>
+      <p class="section-sub">It checks the market every 15 minutes, but only asks the AI to think again when something important has moved. Most checks end with "nothing material changed".</p>
+      <div class="grid stats" id="activity-stats"></div>
+      <div class="card">
+        <ol class="feed" id="feed" aria-label="Agent activity, newest first"></ol>
+        <button class="more" type="button" id="feed-more" hidden>Show earlier activity</button>
+      </div>
+    </section>
+
+    <section id="track" class="section reveal" aria-labelledby="track-title">
+      <h2 id="track-title" class="section-title">Track record</h2>
       <p class="section-sub" id="method"></p>
       <div class="grid stats" id="accuracy-stats"></div>
 
       <div class="card chart-card">
         <div class="chart-head">
-          <h3 class="card-title">Outlook history <span class="muted">· last 30 days</span></h3>
+          <h3 class="card-title">Its calls over time <span class="muted">· last 30 days</span></h3>
           <ul class="legend" aria-label="Legend">
             <li><span class="mk mk-bullish" aria-hidden="true"></span>Bullish</li>
             <li><span class="mk mk-neutral" aria-hidden="true"></span>Neutral</li>
@@ -194,31 +141,113 @@
 
       <div class="grid two">
         <div class="card chart-card">
-          <h3 class="card-title">Calibration <span class="muted">· hit rate by confidence</span></h3>
+          <h3 class="card-title">Is its confidence honest? <span class="muted">· hit rate by confidence</span></h3>
           <div class="chart" id="calibration-chart"></div>
         </div>
         <div class="card">
-          <h3 class="card-title">Recent official calls</h3>
+          <h3 class="card-title">Recent graded calls</h3>
           <div id="recent-calls"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 class="card-title">Stock calls against simple alternatives</h3>
+        <div id="picks-record"></div>
+      </div>
+    </section>
+
+    <section id="calls" class="section reveal" aria-labelledby="calls-title">
+      <h2 id="calls-title" class="section-title">The agent's stock calls</h2>
+      <p class="section-sub" id="picks-sub"></p>
+      <div class="grid two picks-grid">
+        <div class="card">
+          <h3 class="card-title"><span class="glyph bullish" aria-hidden="true">▲</span> Buy <span class="muted" id="buy-count"></span></h3>
+          <ol class="picks" id="buy-list"></ol>
+        </div>
+        <div class="card">
+          <h3 class="card-title"><span class="glyph bearish" aria-hidden="true">▼</span> Avoid <span class="muted" id="avoid-count"></span></h3>
+          <ol class="picks" id="avoid-list"></ol>
+        </div>
+      </div>
+      <p class="caption" id="picks-key"></p>
+    </section>
+
+    <section id="checks" class="section reveal" aria-labelledby="checks-title">
+      <h2 id="checks-title" class="section-title">How the agent checks itself</h2>
+      <p class="section-sub">Nothing the AI writes is published on trust. Hard rules reject bad answers, a reviewer challenges judgment calls, and every decision is logged so it can be replayed and re-checked later.</p>
+      <div class="grid stats" id="checks-stats"></div>
+      <div class="grid two">
+        <div class="card">
+          <h3 class="card-title">Tests it must pass <span class="muted" id="guard-count"></span></h3>
+          <ul class="checklist" id="guard-list"></ul>
+          <details class="table-view">
+            <summary>Show every test</summary>
+            <div id="guard-table"></div>
+          </details>
+        </div>
+        <div class="card">
+          <h3 class="card-title">Recent self-checks</h3>
+          <div id="checks-recent"></div>
         </div>
       </div>
     </section>
 
-    <section id="sources" class="section reveal" aria-labelledby="sources-title">
-      <h2 id="sources-title" class="section-title">Sources</h2>
-      <p class="section-sub">Where each number comes from, and which parts of the current outlook rely on it.</p>
-      <div class="cards sources" id="sources-list"></div>
+    <section id="evidence" class="section reveal" aria-labelledby="evidence-title">
+      <h2 id="evidence-title" class="section-title">The evidence it read</h2>
+      <p class="section-sub" id="evidence-sub">Every number the agent was given on its latest pass, grouped by market, with the original source.</p>
+      <details class="evidence" id="evidence-drawer">
+        <summary><span id="evidence-summary">Show the market data, headlines and sources</span></summary>
+        <div class="evidence-body">
+          <p class="section-sub" id="markets-sub"></p>
+
+          <h3 class="group-title">Indices</h3>
+          <div class="grid quotes" id="g-index"></div>
+
+          <h3 class="group-title">Sectors <span class="muted">· change today</span></h3>
+          <div class="heat" id="g-sector" role="list"></div>
+          <p class="caption" id="breadth"></p>
+
+          <div class="grid two">
+            <div>
+              <h3 class="group-title">Rates</h3>
+              <div class="card" id="g-rates"></div>
+            </div>
+            <div>
+              <h3 class="group-title">Volatility</h3>
+              <div class="grid quotes one" id="g-volatility"></div>
+            </div>
+          </div>
+
+          <h3 class="group-title">Futures</h3>
+          <div class="grid quotes" id="g-futures"></div>
+
+          <h3 class="group-title">Commodities, dollar &amp; crypto</h3>
+          <div class="grid quotes" id="g-macro"></div>
+
+          <h3 class="group-title">Headlines</h3>
+          <ul class="card news" id="news"></ul>
+
+          <h3 class="group-title">Sources</h3>
+          <p class="caption flush">Where each number comes from, and which parts of the current call rely on it.</p>
+          <div class="cards sources" id="sources-list"></div>
+        </div>
+      </details>
     </section>
 
     <section id="health" class="section reveal" aria-labelledby="health-title">
       <h2 id="health-title" class="section-title">System status</h2>
+      <div id="alerts"></div>
       <div class="grid stats" id="health-stats"></div>
       <div class="card">
         <h3 class="card-title">Data sources</h3>
         <div id="freshness"></div>
       </div>
+      <div class="card" id="dq-card" hidden>
+        <h3 class="card-title">Data held back or flagged on the latest pass</h3>
+        <div id="dq-body"></div>
+      </div>
       <div class="card">
-        <h3 class="card-title">Recent updates <span class="muted">· one square per 15-minute update</span></h3>
+        <h3 class="card-title">Recent runs <span class="muted">· one square per 15-minute run</span></h3>
         <div class="runs" id="runs" role="list"></div>
       </div>
     </section>
