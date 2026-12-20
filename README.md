@@ -112,8 +112,9 @@ Safeguards:
 
 1. Run `claude setup-token` to get a new token.
 2. Run `gh secret set CLAUDE_CODE_OAUTH_TOKEN` and paste the new token.
-3. Trigger a run with `gh workflow run agent.yml -f force=true`, then check the Status section on the
-   site, or `gh run watch`.
+3. Trigger a run with `gh workflow run agent.yml -f retry_model=true`, then check the Status section on the
+   site, or `gh run watch`. `retry_model` skips the back-off once, so the new token is tried straight away
+   rather than after the current back-off ends (up to 12 hours).
 4. Revoke the old token in your claude.ai account settings (Claude Code / authorized apps).
 
 To check auth locally with one tiny call, run `CLAUDE_CODE_OAUTH_TOKEN=... python -m agent check-llm`.
@@ -202,5 +203,5 @@ To deploy (the repo must be **public** for free Actions minutes and Pages):
 | Red "agent hasn't run" banner | The heartbeat stopped and cron is delayed or disabled. Check the Actions tab, run `gh workflow enable heartbeat.yml agent.yml`, then `gh workflow run heartbeat.yml`. |
 | Yahoo `failed` in Status | Yahoo rate-limited the runner's IP. Usually clears within a few runs; Stooq covers daily closes meanwhile. |
 | "Model unavailable (rate limit)" | Your plan's usage limit was reached. The agent waits out the cooldown automatically. |
-| "Model unavailable (access refused)" | Either the token expired or was revoked (rotate it, see above), or the error says `403 Your role does not include access to this feature`: your Claude organization no longer allows Claude Code for your role. Only an org admin can fix that; the agent retries every 12 hours and the scorecard keeps the site current meanwhile. |
+| "Model unavailable (access refused)" | Either the token expired or was revoked (rotate it, see above), or the error says `403 Your role does not include access to this feature`: your Claude organization no longer allows Claude Code for your role. First check that your own login still works (`claude -p "hi" --model haiku`). If it does, the stored token is what's refused: rotate it (see above). If it doesn't, only an org admin can fix it. The agent retries every 12 hours and the scorecard keeps the site current meanwhile. |
 | Outlook never updates, model "Paused" | `LLM_ENABLED=false`, or the `CLAUDE_CODE_OAUTH_TOKEN` secret is missing. |

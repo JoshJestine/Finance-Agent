@@ -167,3 +167,16 @@ def test_model_lockout_marks_runs_degraded(settings, env, fake_ingest, tmp_path)
     assert rec["llm"]["called"] is False and rec["status"] == "degraded"
     assert rec["model_unavailable"] == "auth"
     assert run_mod.Store(tmp_path).read("scorecard.json")["generated_at"], "scorecard keeps updating"
+
+
+def test_retry_model_lifts_backoff_once(settings, env, fake_ingest, tmp_path):
+    run_mod.run(NOW, settings=settings, env=env, llm_caller=model_caller())
+
+    def refused(*a):
+        raise LLMError("auth", "API Error: 403 Your role does not include access to this feature.")
+    run_mod.run(NOW + timedelta(minutes=15), force=True, settings=settings, env=env, llm_caller=refused)
+    later = NOW + timedelta(minutes=30)
+    assert run_mod.run(later, settings=settings, env=env, llm_caller=model_caller())["llm"]["called"] is False
+    rec = run_mod.run(later, retry_model=True, settings=settings, env=env, llm_caller=model_caller())
+    assert rec["llm"]["called"] is True and rec["status"] == "ok"
+    assert not run_mod.Store(tmp_path).read("state.json")["cooldown"].get("until")

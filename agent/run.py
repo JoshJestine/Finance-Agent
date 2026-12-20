@@ -106,7 +106,7 @@ def _publish_scorecard(store: Store, card: dict, now: datetime, settings: Settin
 
 
 def run(now: datetime | None = None, *, force: bool = False, fake_llm: bool = False,
-        settings: Settings | None = None, env: Env | None = None,
+        retry_model: bool = False, settings: Settings | None = None, env: Env | None = None,
         yahoo_downloader=None, llm_caller: Callable | None = None) -> dict:
     now = now or datetime.now(timezone.utc)
     settings = settings or get_settings()
@@ -115,6 +115,14 @@ def run(now: datetime | None = None, *, force: bool = False, fake_llm: bool = Fa
     state = store.read("state.json", {}) or {}
     slot = slot_key(now, settings.slot_minutes)
     started = time.perf_counter()
+
+    if retry_model:
+        # Manual "retry the model now" (e.g. after rotating the token): lift the current back-off
+        # once, but keep the failure count so a repeat failure still backs off for a long time.
+        force = True
+        if (state.get("cooldown") or {}).get("until"):
+            state["cooldown"] = {**state["cooldown"], "until": None}
+            log(logger, logging.INFO, "cooldown lifted for a manual model retry")
 
     if state.get("last_slot") == slot and not force:
         log(logger, logging.INFO, "slot already processed; skipping", slot=slot)

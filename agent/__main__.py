@@ -15,6 +15,8 @@ def main(argv: list[str] | None = None) -> int:
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", help="run one cycle (ingest, analyze, publish JSON)")
     r.add_argument("--force", action="store_true", help="ignore the slot lock and materiality gate (not the cooldown)")
+    r.add_argument("--retry-model", action="store_true",
+                   help="lift the usage-limit/auth back-off once and call the model now (implies --force)")
     r.add_argument("--fake-llm", action="store_true", help="use the rule-based placeholder instead of Claude")
     r.add_argument("--data-dir", type=Path, help="output directory (default ./data or $DATA_DIR)")
     sub.add_parser("schema", help="print the outlook JSON schema")
@@ -46,7 +48,7 @@ def main(argv: list[str] | None = None) -> int:
         env = env.model_copy(update={"data_dir": args.data_dir})
     from agent.run import run
     try:
-        rec = run(force=args.force, fake_llm=args.fake_llm, settings=settings, env=env)
+        rec = run(force=args.force, retry_model=args.retry_model, fake_llm=args.fake_llm, settings=settings, env=env)
     except Exception:
         return 1
     return 1 if rec.get("status") == "failed" else 0

@@ -11,6 +11,10 @@ on:
         description: "Ignore the slot lock and materiality gate (still respects usage-limit cooldown)"
         type: boolean
         default: false
+      retry_model:
+        description: "Retry the AI model now, skipping the back-off (use after replacing the Claude token)"
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths: ["web/**", "agent/**", "config/**", ".github/workflows/agent.yml"]
@@ -69,6 +73,7 @@ jobs:
         run: |
           FORCE=""
           if [ "${{ inputs.force }}" = "true" ]; then FORCE="--force"; fi
+          if [ "${{ inputs.retry_model }}" = "true" ]; then FORCE="--retry-model"; fi
           # ANTHROPIC_API_KEY would override the OAuth token and bill per token: make sure it is absent.
           env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN python -m agent run $FORCE
 
