@@ -1,0 +1,5 @@
+{"session_date": "2026-12-21", "outlook": "neutral", "confidence": 54, "made_at": "2026-12-21T14:22:37Z", "model": "scorecard", "return_pct": 0.562, "hit": false, "composite": -9.1, "baseline_bullish_hit": true, "scored_at": "2026-12-21T21:37:28Z"}
+{"session_date": "2026-12-22", "outlook": "neutral", "confidence": 54, "made_at": "2026-12-22T14:22:39Z", "model": "scorecard", "return_pct": -0.38, "hit": false, "composite": -9.5, "baseline_bullish_hit": false, "scored_at": "2026-12-22T21:37:40Z"}
+{"session_date": "2026-12-23", "outlook": "neutral", "confidence": 51, "made_at": "2026-12-23T14:22:37Z", "model": "scorecard", "return_pct": 0.405, "hit": false, "composite": -3.5, "baseline_bullish_hit": true, "scored_at": "2026-12-23T21:37:39Z"}
+{"session_date": "2026-12-24", "outlook": "bullish", "confidence": 57, "made_at": "2026-12-24T14:22:40Z", "model": "scorecard", "return_pct": 0.788, "hit": true, "composite": 16.3, "baseline_bullish_hit": true, "scored_at": "2026-12-24T18:37:25Z"}
+{"session_date": "2026-12-28", "outlook": "bullish", "confidence": 61, "made_at": "2026-12-26T20:52:37Z", "model": "scorecard", "return_pct": null, "hit": null, "composite": 28.6}
