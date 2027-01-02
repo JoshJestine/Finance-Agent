@@ -1,0 +1,22 @@
+{
+ "last_slot": "2027-01-02T12:30Z",
+ "last_run_at": "2027-01-02T12:37:37Z",
+ "cooldown": {},
+ "gate": {
+  "fingerprint": {
+   "session": "closed",
+   "spx": -4,
+   "ndx": -4,
+   "es": -5,
+   "vix": 17,
+   "us10y": 104,
+   "dxy": 0,
+   "wti": 11,
+   "headlines": [
+    "7aef12ffda"
+   ],
+   "catalysts": []
+  },
+  "last_llm_at": "2027-01-02T07:22:30Z"
+ }
+}
